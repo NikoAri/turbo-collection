@@ -1,0 +1,385 @@
+import { execFileSync, spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
+import console from "node:console";
+import { once } from "node:events";
+import { connect } from "node:net";
+import type { Socket } from "node:net";
+import { win32 } from "node:path";
+import process from "node:process";
+import { setTimeout } from "node:timers/promises";
+import { fileURLToPath, URL } from "node:url";
+import { parseArgs } from "node:util";
+
+import { decodeMultiStream, encode } from "@msgpack/msgpack";
+
+import { generateRunId } from "./run-id.ts";
+import { TcError } from "./tc-error.ts";
+
+// Runs this repository's test suite on a Mac, from Windows, through
+// the tunnel VS Code already runs on that Mac, as VS Code itself
+// reaches it: `devtunnel connect` in WSL forwards that tunnel's
+// control port to 127.0.0.1, and `spawn` on VS Code's control server
+// there starts a shell on the Mac. Windows' working tree, as `git`
+// lists it, goes to that shell's standard input as a tar archive, so
+// a run tests uncommitted edits as `test:windows-and-wsl` does.
+//
+// VS Code's control server is in microsoft/vscode, under `cli/src/`:
+// `tunnels/control_server.rs` serves it, and `tunnels/protocol.rs`
+// defines its messages and PROTOCOL_VERSION.
+
+// CONTROL_PORT in VS Code's `cli/src/constants.rs`
+const ControlPort = 31545;
+// PROTOCOL_VERSION in VS Code's `cli/src/tunnels/protocol.rs`. Any
+// other version ends a run, since version 4 changed how messages are
+// framed, and another change could too.
+const ProtocolVersion = 6;
+// `devtunnel connect` forwarded that port after 2 to 5 seconds when
+// measured.
+const ControlPortWaitSeconds = 30;
+// Where a run's folder goes on the Mac, under its home. macOS cleans
+// `/tmp` and `$TMPDIR` of what goes unused for days, and leaves
+// `~/Library/Caches` alone.
+const MacRunsFolder = "Library/Caches/turbo-collection/tunnels-macos";
+// How many runs' folders the Mac keeps, its newest run's included
+const KeptMacRuns = 20;
+
+// This script lives in scripts/helpers/, two levels below the
+// repository's root, where `git ls-files` lists its working tree.
+const repositoryRoot = fileURLToPath(new URL("../../", import.meta.url));
+
+const SignInAdvice =
+  "`devtunnel user login -g -d`, run in WSL, signs devtunnel in to the GitHub account VS Code's tunnel on the Mac uses.";
+
+// What `devtunnel list --json` writes, as far as this script reads it
+export type DevTunnelList = {
+  tunnels?: {
+    tunnelId: string;
+    hostConnections: number;
+    labels: string[];
+  }[];
+};
+
+// A message from VS Code's control server, msgpack RPC as
+// `tunnels/protocol.rs` writes it: a request or a notification has
+// `method`, and a response has `id` and either `result` or `error`.
+export type ControlMessage = {
+  id?: number | null;
+  method?: string;
+  params?: Record<string, unknown>;
+  result?: { exit_code?: number; message?: string };
+  error?: unknown;
+};
+
+// Lists this account's tunnels that VS Code runs, which carry the
+// label `vscode-server-launcher`, with devtunnel in WSL.
+function listVsCodeTunnels(): DevTunnelList {
+  let listJson: string;
+  try {
+    listJson = execFileSync(
+      "wsl.exe",
+      [
+        "-e",
+        "bash",
+        "-lc",
+        "devtunnel list --labels vscode-server-launcher --json",
+      ],
+      { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+    );
+  } catch (e) {
+    throw new TcError(
+      `devtunnel in WSL could not list this account's tunnels. ${SignInAdvice}`,
+      { cause: e },
+    );
+  }
+  try {
+    return JSON.parse(listJson) as DevTunnelList;
+  } catch (e) {
+    throw new TcError(
+      `devtunnel in WSL wrote no list of tunnels: ${listJson.trim()} ${SignInAdvice}`,
+      { cause: e },
+    );
+  }
+}
+
+// The ID of `tunnelList`'s one tunnel, where a host is connected to it.
+export function macTunnelIdOf(tunnelList: DevTunnelList): string {
+  const tunnels = tunnelList.tunnels ?? [];
+  const [tunnel, ...others] = tunnels;
+  if (tunnel === undefined) {
+    throw new TcError(
+      "devtunnel lists no tunnel labeled vscode-server-launcher for this account. Start VS Code's tunnel on the Mac with `code tunnel`, signed in to the GitHub account devtunnel in WSL uses.",
+    );
+  }
+  if (others.length > 0) {
+    const listed = tunnels
+      .map((t) => `${t.tunnelId} (${t.labels.join(", ")})`)
+      .join("; ");
+    throw new TcError(
+      `devtunnel lists more than one tunnel labeled vscode-server-launcher, and this command uses only one: ${listed}`,
+    );
+  }
+  if (tunnel.hostConnections === 0) {
+    throw new TcError(
+      `VS Code's tunnel ${tunnel.tunnelId} has no host connected, so VS Code's tunnel on the Mac is not running. \`code tunnel status\` on the Mac says why.`,
+    );
+  }
+  return tunnel.tunnelId;
+}
+
+// VS Code's version, from `firstMessage`, where it says that VS Code's
+// control server speaks ProtocolVersion.
+export function vsCodeVersionOf(firstMessage: ControlMessage): string {
+  const protocolVersion = firstMessage.params?.["protocol_version"];
+  if (
+    firstMessage.method !== "version" ||
+    protocolVersion !== ProtocolVersion
+  ) {
+    throw new TcError(
+      `VS Code's tunnel on the Mac speaks protocol version ${String(protocolVersion)}, and this command speaks version ${ProtocolVersion} only. Its first message: ${JSON.stringify(firstMessage)}`,
+    );
+  }
+  return String(firstMessage.params?.["version"]);
+}
+
+// A zsh script that makes `runId`'s folder under MacRunsFolder, removes
+// every folder beside it but the newest KeptMacRuns, newest by name,
+// which a run ID sorts by time, then unpacks its standard input there
+// and tests it after a clean install. Its glob takes, in descending
+// order of name, directories from number KeptMacRuns + 1 on, and
+// nothing where there are fewer.
+export function macScript(runId: string): string {
+  return [
+    `runs="$HOME/${MacRunsFolder}"`,
+    `dir="$runs/${runId}"`,
+    `mkdir -p "$dir"`,
+    `rm -rf -- "$runs"/*(N/On[${KeptMacRuns + 1},-1])`,
+    `tar -x -f - -C "$dir"`,
+    `cd "$dir/scripts"`,
+    `echo "Testing in $dir"`,
+    `npm ci`,
+    `npm test`,
+  ].join(" && ");
+}
+
+// Opens a connection to VS Code's control server through `devtunnel`,
+// trying again while nothing listens yet, until ControlPortWaitSeconds
+// pass or `devtunnel` ends. `devtunnelOutput` is what it wrote so far.
+async function openControlServer(
+  devtunnel: ChildProcess,
+  devtunnelOutput: () => string,
+): Promise<Socket> {
+  const deadline = Date.now() + ControlPortWaitSeconds * 1000;
+  for (;;) {
+    if (devtunnel.exitCode !== null) {
+      throw new TcError(
+        `devtunnel connect in WSL ended with status ${devtunnel.exitCode} before VS Code's tunnel answered. It wrote: ${devtunnelOutput()}`,
+      );
+    }
+    try {
+      return await connectOnce();
+    } catch (e) {
+      const refused = (e as { code?: string }).code === "ECONNREFUSED";
+      if (!refused || Date.now() > deadline) {
+        throw new TcError(
+          `VS Code's tunnel did not answer at 127.0.0.1:${ControlPort} within ${ControlPortWaitSeconds} seconds. devtunnel connect wrote: ${devtunnelOutput()}`,
+          { cause: e },
+        );
+      }
+      await setTimeout(500);
+    }
+  }
+}
+
+function connectOnce(): Promise<Socket> {
+  return new Promise((resolve, reject) => {
+    const socket = connect(ControlPort, "127.0.0.1");
+    socket.once("error", reject);
+    socket.once("connect", () => {
+      socket.off("error", reject);
+      resolve(socket);
+    });
+  });
+}
+
+async function send(socket: Socket, message: object): Promise<void> {
+  if (!socket.write(encode(message))) {
+    await once(socket, "drain");
+  }
+}
+
+// Sends Windows' working tree to `stream` as a tar archive: each file
+// `git ls-files` lists, tracked or untracked, where .gitignore does
+// not exclude it. Windows' own tar writes it, which is bsdtar, as
+// macOS's tar is; a tar earlier on PATH, such as Git's, is passed over.
+async function sendWorkingTree(socket: Socket, stream: number): Promise<void> {
+  const systemRoot = process.env["SystemRoot"] ?? "C:\\Windows";
+  const gitLsFiles = spawn(
+    "git",
+    ["ls-files", "--cached", "--others", "--exclude-standard", "-z"],
+    { cwd: repositoryRoot, stdio: ["ignore", "pipe", "inherit"] },
+  );
+  const tar = spawn(
+    win32.join(systemRoot, "System32", "tar.exe"),
+    ["--null", "-T", "-", "-cf", "-"],
+    { cwd: repositoryRoot, stdio: ["pipe", "pipe", "inherit"] },
+  );
+  gitLsFiles.stdout.pipe(tar.stdin);
+  const gitClosed = once(gitLsFiles, "close");
+  const tarClosed = once(tar, "close");
+  for await (const segment of tar.stdout) {
+    await send(socket, {
+      id: null,
+      method: "stream_data",
+      params: { segment, stream },
+    });
+  }
+  const [[gitStatus], [tarStatus]] = await Promise.all([gitClosed, tarClosed]);
+  if (gitStatus !== 0 || tarStatus !== 0) {
+    throw new TcError(
+      `Windows' working tree could not be archived: git ls-files ended with status ${gitStatus}, tar with status ${tarStatus}.`,
+    );
+  }
+  await send(socket, { id: null, method: "stream_ended", params: { stream } });
+}
+
+// Runs macScript(`runId`) on the Mac through `socket`, writing what it
+// writes, and returns its exit status.
+async function runSuiteOnMac(socket: Socket, runId: string): Promise<number> {
+  const spawnRequestId = 1;
+  let versionChecked = false;
+  let stdoutStream: unknown;
+  let stderrStream: unknown;
+  for await (const decoded of decodeMultiStream(socket)) {
+    const message = decoded as ControlMessage;
+    if (!versionChecked) {
+      const vsCodeVersion = vsCodeVersionOf(message);
+      versionChecked = true;
+      console.log(`Reached VS Code ${vsCodeVersion}'s tunnel on the Mac`);
+      await send(socket, {
+        id: spawnRequestId,
+        method: "spawn",
+        params: {
+          command: "/bin/zsh",
+          args: ["-lc", macScript(runId)],
+          cwd: "/",
+          env: {},
+        },
+      });
+    } else if (
+      message.method === "streams_started" &&
+      message.params?.["for_request_id"] === spawnRequestId
+    ) {
+      const [stdinStream, stdout, stderr] = message.params["stream_ids"] as [
+        number,
+        number,
+        number,
+      ];
+      stdoutStream = stdout;
+      stderrStream = stderr;
+      // An error here ends this loop, which then throws it.
+      sendWorkingTree(socket, stdinStream).catch((e: unknown) =>
+        socket.destroy(e as Error),
+      );
+    } else if (message.method === "stream_data") {
+      const stream = message.params?.["stream"];
+      const segment = message.params?.["segment"] as Uint8Array;
+      if (stream === stdoutStream) {
+        process.stdout.write(segment);
+      } else if (stream === stderrStream) {
+        process.stderr.write(segment);
+      }
+    } else if (message.id === spawnRequestId && message.error !== undefined) {
+      throw new TcError(
+        `VS Code's tunnel could not run the suite on the Mac: ${JSON.stringify(message.error)}`,
+      );
+    } else if (message.id === spawnRequestId && message.result !== undefined) {
+      socket.end();
+      return message.result.exit_code ?? 1;
+    }
+  }
+  throw new TcError(
+    "VS Code's tunnel closed its connection before the Mac's run ended.",
+  );
+}
+
+type TunnelsMacosCliArgs = {
+  // --help: show UsageMessage, and do nothing else
+  help: boolean;
+};
+
+// Written as turbo-collection.ts writes its help: options before
+// operands, and each option's default.
+const UsageMessage = `Usage:
+  node helpers/tunnels-macos-test-runner.ts [options]
+
+Run this repository's test suite on a Mac, from Windows, through the tunnel
+VS Code runs on that Mac. Windows' working tree, each file git lists that
+.gitignore does not exclude, goes to a new folder on the Mac, under
+~/${MacRunsFolder}, where npm ci and npm test run.
+The Mac keeps its newest ${KeptMacRuns} runs' folders. Needs devtunnel in WSL,
+signed in to the GitHub account VS Code's tunnel on the Mac uses.
+
+Options:
+  -h, --help             Show this help and exit.
+`;
+
+// Reads command line `argv` as turbo-collection.ts reads its own. An
+// unknown option or an operand is an error, which `parseArgs` throws.
+export function parseCliArgs(argv: readonly string[]): TunnelsMacosCliArgs {
+  const { values } = parseArgs({
+    args: [...argv],
+    options: {
+      help: { type: "boolean", short: "h", default: false },
+    },
+  });
+  return { help: values.help };
+}
+
+async function main(): Promise<void> {
+  // A command line that cannot be read ends its run after UsageMessage,
+  // with its error thrown again for Node to report.
+  let cliArgs: TunnelsMacosCliArgs;
+  try {
+    cliArgs = parseCliArgs(process.argv.slice(2));
+  } catch (e) {
+    console.error(UsageMessage);
+    throw e;
+  }
+  if (cliArgs.help) {
+    console.log(UsageMessage);
+    return;
+  }
+  if (process.platform !== "win32") {
+    throw new TcError(
+      "This command runs on Windows, reaching the Mac through WSL's devtunnel. On the Mac, `npm test` runs the suite.",
+    );
+  }
+
+  const tunnelId = macTunnelIdOf(listVsCodeTunnels());
+  // Killing this wsl.exe ends devtunnel in WSL too; closing its
+  // standard input does not, as measured.
+  const devtunnel = spawn(
+    "wsl.exe",
+    ["-e", "bash", "-lc", 'exec devtunnel connect "$1"', "bash", tunnelId],
+    { stdio: ["ignore", "pipe", "pipe"] },
+  );
+  let devtunnelOutput = "";
+  devtunnel.stdout.setEncoding("utf8").on("data", (text: string) => {
+    devtunnelOutput += text;
+  });
+  devtunnel.stderr.setEncoding("utf8").on("data", (text: string) => {
+    devtunnelOutput += text;
+  });
+  try {
+    const socket = await openControlServer(devtunnel, () => devtunnelOutput);
+    process.exitCode = await runSuiteOnMac(socket, generateRunId());
+  } finally {
+    devtunnel.kill();
+  }
+}
+
+// Run only when executed directly, so a test can import every function
+// above without reaching the Mac.
+if (import.meta.main) {
+  await main();
+}
