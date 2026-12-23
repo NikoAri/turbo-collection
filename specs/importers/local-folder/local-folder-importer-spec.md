@@ -172,8 +172,8 @@ is every Supplied path's first segment.
 
 > **Example.** Two Imported directories that share a name share a place in a TC
 > Copy. A file with one path and one content in both is one file. A file whose
-> path already holds different content stays out of that TC Copy's Collection
-> and is reported, and that Run exits non-zero (`import-spec.md` R-SRC-23).
+> path already holds different content is a separate file, stored beside it with
+> a number added to its filename (`turbo-collection-spec.md` R-TGT-16).
 
 ## 5. Fidelity
 

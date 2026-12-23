@@ -8,7 +8,7 @@ such a path in the spelling it already holds (`R-TGT-14`). This is how Windows
 treats letter case (owner: "strive to keep case, but not differentiate on case
 only, similar to Windows behavior"). A file arriving under a name that differs
 from a listed file's only so is that file: an import compares their content, and
-leaves the arriving file out where it differs (`R-SRC-23`).
+keeps both files where it differs (`R-TGT-16`).
 
 Windows and Mac drives already take two names that differ only in case for one
 file. Import code that compared names exactly wrote `photo.jpg` over a listed

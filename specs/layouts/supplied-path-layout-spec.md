@@ -106,7 +106,9 @@ every Content file it places under this Layout at
 `importSource.specId` in each manifest beneath that directory
 (`meta-file-spec.md` R-MFILE-9), and `<supplied path>` is that file's Supplied
 path. This rule applies alike to an Item of an Import whose Primary Layout is
-this Layout, and to an Item this Layout takes in its role as floor.
+this Layout, and to an Item this Layout takes in its role as floor. Where that
+path already has differing content, `turbo-collection-spec.md` R-TGT-16 states
+which filename that file gets.
 
 > **Example.** Local-folder Import Source reads a folder named `moon-laptop` and
 > supplies `moon-laptop/Woodwork/birdhouse/drawing.pdf` as one file's Supplied
@@ -129,7 +131,8 @@ every item refused this way.
 **R-FOUND-5.** Turbo-Collection MUST preserve every segment of a supplied path
 exactly as supplied, including its letter case, except where a TC Copy already
 holds that segment in another letter case or another Unicode normalization
-(`turbo-collection-spec.md` R-TGT-14). This Layout MUST NOT alter a collection
+(`turbo-collection-spec.md` R-TGT-14), or where `turbo-collection-spec.md`
+R-TGT-16 adds a number to a filename. This Layout MUST NOT alter a collection
 filename, which is governed by `R-NAME-*` requirements in
 [`verify-spec.md`](../verify-spec.md).
 

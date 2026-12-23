@@ -2,7 +2,11 @@ import { readdirSync, type Dirent } from "node:fs";
 import path from "node:path";
 
 import { TcError } from "./helpers/tc-error.ts";
-import { readManifest, type Manifest } from "./meta-files.ts";
+import {
+  readManifest,
+  type Manifest,
+  type ManifestEntry,
+} from "./meta-files.ts";
 import { pathKeyOf } from "./paths.ts";
 import type { IsIgnored } from "./tcignore.ts";
 
@@ -45,6 +49,17 @@ const ReceiptFileName =
 // carries (meta-file-spec.md R-MFILE-13).
 export function tcCopyNameOfReceiptFile(receiptFile: string): string {
   return ReceiptFileName.exec(receiptFile)!.groups!.tcCopyName!;
+}
+
+// Entries of files a TC Copy holds: each at its path, and listed in its
+// directory's manifest (turbo-collection-spec.md R-TGT-13).
+export function heldEntriesOf(contents: TcCopyContents): ManifestEntry[] {
+  return [...contents.directories.values()].flatMap(({ files, manifest }) => {
+    const names = new Set([...files].map(pathKeyOf));
+    return (manifest?.files ?? []).filter((entry) =>
+      names.has(pathKeyOf(entry.file)),
+    );
+  });
 }
 
 // What a read of one TC Copy needs as it goes, and what it has found so far.

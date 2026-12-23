@@ -71,7 +71,8 @@ export type ControlMessage = {
 };
 
 // Lists this account's tunnels that VS Code runs, which carry the
-// label `vscode-server-launcher`, with devtunnel in WSL.
+// label `vscode-server-launcher`, with devtunnel in WSL. `bash -ic`
+// reads `~/.bashrc`, which puts Homebrew's commands on PATH.
 function listVsCodeTunnels(): DevTunnelList {
   let listJson: string;
   try {
@@ -80,7 +81,7 @@ function listVsCodeTunnels(): DevTunnelList {
       [
         "-e",
         "bash",
-        "-lc",
+        "-ic",
         "devtunnel list --labels vscode-server-launcher --json",
       ],
       { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
@@ -101,29 +102,40 @@ function listVsCodeTunnels(): DevTunnelList {
   }
 }
 
-// The ID of `tunnelList`'s one tunnel, where a host is connected to it.
+// The ID of `tunnelList`'s one tunnel with a host connected. An account
+// keeps listing a tunnel whose computer is off, or that VS Code has
+// since replaced under another name, so tunnels without a host are
+// passed over.
 export function macTunnelIdOf(tunnelList: DevTunnelList): string {
   const tunnels = tunnelList.tunnels ?? [];
-  const [tunnel, ...others] = tunnels;
-  if (tunnel === undefined) {
+  if (tunnels.length === 0) {
     throw new TcError(
       "devtunnel lists no tunnel labeled vscode-server-launcher for this account. Start VS Code's tunnel on the Mac with `code tunnel`, signed in to the GitHub account devtunnel in WSL uses.",
     );
   }
-  if (others.length > 0) {
-    const listed = tunnels
-      .map((t) => `${t.tunnelId} (${t.labels.join(", ")})`)
-      .join("; ");
+  const connected = tunnels.filter((t) => t.hostConnections > 0);
+  const [tunnel, ...others] = connected;
+  if (tunnel === undefined) {
     throw new TcError(
-      `devtunnel lists more than one tunnel labeled vscode-server-launcher, and this command uses only one: ${listed}`,
+      `No VS Code tunnel of this account has a host connected, so VS Code's tunnel on the Mac is not running. \`code tunnel status\` on the Mac says why. devtunnel lists: ${describeTunnels(tunnels)}`,
     );
   }
-  if (tunnel.hostConnections === 0) {
+  if (others.length > 0) {
     throw new TcError(
-      `VS Code's tunnel ${tunnel.tunnelId} has no host connected, so VS Code's tunnel on the Mac is not running. \`code tunnel status\` on the Mac says why.`,
+      `More than one VS Code tunnel of this account has a host connected, and this command uses only one: ${describeTunnels(connected)}`,
     );
   }
   return tunnel.tunnelId;
+}
+
+// Names each of `tunnels` by its ID and its labels, among which VS Code
+// puts its computer's name.
+function describeTunnels(
+  tunnels: NonNullable<DevTunnelList["tunnels"]>,
+): string {
+  return tunnels
+    .map((t) => `${t.tunnelId} (${t.labels.join(", ")})`)
+    .join("; ");
 }
 
 // VS Code's version, from `firstMessage`, where it says that VS Code's
@@ -207,24 +219,34 @@ async function send(socket: Socket, message: object): Promise<void> {
   }
 }
 
-// Sends Windows' working tree to `stream` as a tar archive: each file
-// `git ls-files` lists, tracked or untracked, where .gitignore does
-// not exclude it. Windows' own tar writes it, which is bsdtar, as
+// Each file in the working tree at `root`, tracked or untracked, that
+// .gitignore does not exclude. A tracked file deleted from disk stays
+// in git's list until that deletion is staged, so it is left out here.
+export function listWorkingTree(root: string): string[] {
+  const listFiles = (...options: string[]) =>
+    execFileSync("git", ["ls-files", "-z", ...options], {
+      cwd: root,
+      encoding: "utf8",
+    })
+      .split("\0")
+      .filter((file) => file !== "");
+  const deleted = new Set(listFiles("--deleted"));
+  return listFiles("--cached", "--others", "--exclude-standard").filter(
+    (file) => !deleted.has(file),
+  );
+}
+
+// Sends Windows' working tree, as listWorkingTree lists it, to `stream`
+// as a tar archive. Windows' own tar writes it, which is bsdtar, as
 // macOS's tar is; a tar earlier on PATH, such as Git's, is passed over.
 async function sendWorkingTree(socket: Socket, stream: number): Promise<void> {
   const systemRoot = process.env["SystemRoot"] ?? "C:\\Windows";
-  const gitLsFiles = spawn(
-    "git",
-    ["ls-files", "--cached", "--others", "--exclude-standard", "-z"],
-    { cwd: repositoryRoot, stdio: ["ignore", "pipe", "inherit"] },
-  );
   const tar = spawn(
     win32.join(systemRoot, "System32", "tar.exe"),
     ["--null", "-T", "-", "-cf", "-"],
     { cwd: repositoryRoot, stdio: ["pipe", "pipe", "inherit"] },
   );
-  gitLsFiles.stdout.pipe(tar.stdin);
-  const gitClosed = once(gitLsFiles, "close");
+  tar.stdin.end(listWorkingTree(repositoryRoot).join("\0"));
   const tarClosed = once(tar, "close");
   for await (const segment of tar.stdout) {
     await send(socket, {
@@ -233,10 +255,10 @@ async function sendWorkingTree(socket: Socket, stream: number): Promise<void> {
       params: { segment, stream },
     });
   }
-  const [[gitStatus], [tarStatus]] = await Promise.all([gitClosed, tarClosed]);
-  if (gitStatus !== 0 || tarStatus !== 0) {
+  const [tarStatus] = await tarClosed;
+  if (tarStatus !== 0) {
     throw new TcError(
-      `Windows' working tree could not be archived: git ls-files ended with status ${gitStatus}, tar with status ${tarStatus}.`,
+      `Windows' working tree could not be archived: tar ended with status ${tarStatus}.`,
     );
   }
   await send(socket, { id: null, method: "stream_ended", params: { stream } });
@@ -313,8 +335,9 @@ const UsageMessage = `Usage:
   node helpers/tunnels-macos-test-runner.ts [options]
 
 Run this repository's test suite on a Mac, from Windows, through the tunnel
-VS Code runs on that Mac. Windows' working tree, each file git lists that
-.gitignore does not exclude, goes to a new folder on the Mac, under
+VS Code runs on that Mac: this account's only VS Code tunnel with a computer
+connected. Windows' working tree, each file git lists that .gitignore does not
+exclude, goes to a new folder on the Mac, under
 ~/${MacRunsFolder}, where npm ci and npm test run.
 The Mac keeps its newest ${KeptMacRuns} runs' folders. Needs devtunnel in WSL,
 signed in to the GitHub account VS Code's tunnel on the Mac uses.
@@ -360,7 +383,7 @@ async function main(): Promise<void> {
   // standard input does not, as measured.
   const devtunnel = spawn(
     "wsl.exe",
-    ["-e", "bash", "-lc", 'exec devtunnel connect "$1"', "bash", tunnelId],
+    ["-e", "bash", "-ic", 'exec devtunnel connect "$1"', "bash", tunnelId],
     { stdio: ["ignore", "pipe", "pipe"] },
   );
   let devtunnelOutput = "";

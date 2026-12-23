@@ -70,18 +70,22 @@ storage layout contract. Mirroring is symmetric between peer TC Copies, and is
 what a **backup** (R-CLI-5) performs.
 
 **R-BACKUP-4.** When mirroring two TC Copies, Turbo-Collection MUST copy to each
-TC Copy every Content File its partner holds and it does not, where a TC Copy
-holds a Content File only where that file is at its path and a manifest of its
-directory lists it (`turbo-collection-spec.md` R-TGT-13). Where both TC Copies'
-manifests state different checksums for a Content File at one path,
-Turbo-Collection MUST NOT copy that file to either TC Copy, MUST NOT overwrite
-it in either TC Copy, and MUST report that difference (R-INT-7), whether both TC
-Copies hold that file or only one does.
+TC Copy every Content File its partner holds and it does not hold already
+(`turbo-collection-spec.md` R-TGT-15), where a TC Copy holds a Content File only
+where that file is at its path and a manifest of its directory lists it
+(`turbo-collection-spec.md` R-TGT-13). Where both TC Copies have differing
+content at one path, each of those files is a separate Content File, which
+Turbo-Collection MUST store in the other TC Copy as `turbo-collection-spec.md`
+R-TGT-16 states. Turbo-Collection MUST report each path for which it stores a
+file so, and that report MUST NOT by itself cause a non-zero exit status.
 
-> **Example.** Two TC Copies hold different bytes at one path: neither is
-> overwritten, and that difference is reported. So it is where one TC Copy has
-> lost its file and its manifest still states a checksum that its partner's file
-> does not have: that file is not copied there.
+> **Example.** `main` and `home` have different files at `docs/notes.pdf`. A
+> backup overwrites neither, stores each in its other TC Copy as
+> `docs/notes-2.pdf`, reports `docs/notes.pdf`, and exits 0. Whichever backup
+> runs next finds both files in both TC Copies, copies nothing, and reports
+> nothing about them. Had `home` lost its own `docs/notes.pdf` while its
+> manifest still lists that file, `main`'s file would go to `home` as
+> `docs/notes-2.pdf` all the same.
 
 **R-BACKUP-5.** Mirroring MUST NOT modify, rename, move, or delete a **content
 file** already present in a TC Copy, except as `turbo-collection-spec.md`
@@ -141,15 +145,16 @@ file as an error, unless that Run writes over it from that Run's other TC Copy
 > left half-written at `photo.jpg`'s path is written over by whichever backup
 > runs next, which reports nothing about it.
 
-**R-BACKUP-13.** Where mirroring copies a Content File into a directory, it MUST
-leave that directory's manifests in both TC Copies holding identical entries for
-that file. Turbo-Collection MUST take that entry, every field included
-(`meta-file-spec.md` R-MFILE-5, R-MFILE-10, R-MFILE-11), from a manifest in
-whichever TC Copy that file is copied from, and MUST NOT compute that entry
-anew. Where a TC Copy that file is copied to has no manifest for that directory,
-Turbo-Collection MUST write one there, holding every field of its counterpart in
-that file's source TC Copy, with `files` holding only entries of files mirroring
-copied there.
+**R-BACKUP-13.** Where mirroring copies a Content File, it MUST leave whichever
+manifests list that file in both TC Copies holding identical entries for it,
+except for `file` where `turbo-collection-spec.md` R-TGT-16 gives that file
+another filename. Turbo-Collection MUST take that entry, every other field
+included (`meta-file-spec.md` R-MFILE-5, R-MFILE-10, R-MFILE-11), from a
+manifest in whichever TC Copy that file is copied from, and MUST NOT compute
+that entry anew. Where a directory that file is copied into has no manifest,
+Turbo-Collection MUST write one there, holding every field of whichever manifest
+lists that file in its source TC Copy, with `files` holding only entries of
+files mirroring copied there.
 
 > **Example.** A photo's manifest entry holds a `date` its import source
 > supplied. A backup copies that photo to a new TC Copy, and its entry goes with

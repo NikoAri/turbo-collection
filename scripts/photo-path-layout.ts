@@ -3,6 +3,7 @@ import {
   readMediaHead,
   type MediaHead,
 } from "./capture-times.ts";
+import { pathKeyOf } from "./paths.ts";
 
 // Photo-path layout (photo-path-layout-spec.md): which files it places, and in
 // which directory each goes, by a date read from that file.
@@ -10,6 +11,9 @@ import {
 // It places a JPEG, a PNG, a HEIF image and a QuickTime or MP4 movie so far,
 // which `readMediaHead` reads, so a photo or video in any other format is not
 // one it places.
+
+// This layout's identifier (R-PHOTO-10).
+export const PhotoPathLayout = "photo-path-layout";
 
 // What a governing timestamp was read from (R-PHOTO-6). Each but
 // `capture time` gives an uncertain date (R-PHOTO-8).
@@ -110,6 +114,37 @@ function dateInName(name: string): string | undefined {
   )) {
     if (isCalendarDate(Number(year), Number(month), Number(day))) {
       return `${year}-${month}-${day}`;
+    }
+  }
+  return undefined;
+}
+
+// Where photo-path layout puts a photo supplied as `suppliedPath`, whose name
+// `relativeDirectory` holds with other content, supplied as
+// `heldSuppliedPath` (R-PHOTO-11): a subdirectory
+// of its month's directory, named by as few last directories of
+// `suppliedPath` as differ from as many of `heldSuppliedPath`'s, compared as
+// R-TGT-14 compares paths. Each try takes more directories than
+// `relativeDirectory` already takes below its month, so a photo moved on
+// never comes back. Undefined where no directory differs, and that photo stays
+// in `relativeDirectory` under a numbered name (turbo-collection-spec.md
+// R-TGT-16).
+export function subdirectoryFor(
+  relativeDirectory: string,
+  suppliedPath: string,
+  heldSuppliedPath: string,
+): string | undefined {
+  const [year, month, ...taken] = relativeDirectory.split("/");
+  const directoriesOf = (supplied: string): string[] =>
+    supplied.split("/").slice(0, -1);
+  const arriving = directoriesOf(suppliedPath);
+  const held = directoriesOf(heldSuppliedPath);
+  const keyOf = (segments: readonly string[]): string =>
+    pathKeyOf(segments.join("/"));
+  for (let count = taken.length + 1; count <= arriving.length; count++) {
+    const last = arriving.slice(-count);
+    if (keyOf(last) !== keyOf(held.slice(-count))) {
+      return [year, month, ...last].join("/");
     }
   }
   return undefined;

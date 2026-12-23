@@ -62,7 +62,7 @@ directory a mirror covers, not only those it changed (`R-REC-6`).
 Failures live only in an error file, and the next run corrects by re-deriving
 the manifest diff, never by replaying the error file (`R-MFILE-16`). What an
 error file holds is in
-[the error-object decision](2026-10-04-error-object-decision.md). An import
+[the error-object decision](2026-12-23-error-object-decision.md). An import
 arrival carries the full version trail (`tcSpecVersion`, plus `layout` and
 `importSource` each as `{specId, version}`), because a manifest's matching
 blocks are a current claim a later run may re-stamp, and the receipt is the only

@@ -15,6 +15,13 @@ export function pathKeyOf(relativePath: string): string {
   return relativePath.normalize("NFC").toUpperCase();
 }
 
+// `name` with `number` before its extension, for a file whose own name a file
+// of other content has (turbo-collection-spec.md R-TGT-16).
+export function numberedName(name: string, number: number): string {
+  const { name: stem, ext } = path.parse(name);
+  return `${stem}-${number}${ext}`;
+}
+
 // Where a TC Copy whose root is `tcDirectory` keeps its configuration file
 // (meta-file-spec.md R-MFILE-17). Something at this path is what makes a
 // directory a TC Directory.

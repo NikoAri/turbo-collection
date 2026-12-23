@@ -22,13 +22,13 @@ from stays known whichever directory holds it, under either layout.
 that month, named by the fewest of its supplied path's last directories that
 differ from those of the photo already there (`R-PHOTO-11`):
 `trip/phone/IMG_0101.JPG` beside `trip/camera/IMG_0101.JPG` is stored in
-`2019/2019-07/phone/`. Where no directory differs, that photo is left out and
-reported (`R-SRC-23`). This is the one place a path depends on what a TC Copy
-already holds (`R-SRC-10`). An import takes its items in one order on every
+`2019/2019-07/phone/`. Where no directory differs, that photo gains a number,
+`IMG_0101-2.JPG` (`R-TGT-16`). This is the one place a path depends on what a TC
+Copy already holds (`R-SRC-10`). An import takes its items in one order on every
 computer (`R-SRC-28`), so two TC Copies importing one folder give each photo one
-path. TC Copies that import two such photos separately, in opposite order, meet
-a reported conflict at their next backup, and nothing is lost
-([the peer-model decision](2026-09-05-peer-model-decision.md)).
+path. TC Copies that import two such photos separately, in opposite order, each
+gain the other's photo at their next backup
+([the import-conflict decision](2026-12-23-import-conflict-decision.md)).
 
 ## Why _import source_
 

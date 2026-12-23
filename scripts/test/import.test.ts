@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
 import {
   appendFileSync,
@@ -11,6 +12,7 @@ import {
   realpathSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -251,41 +253,120 @@ test("R-SRC-8: importing a directory again adds nothing, and writes no receipt f
   assert.equal(importEntry.leftOut, 0);
 });
 
-test("R-SRC-23, R-SRC-26: a file whose content differs from the one at its path in the collection is left out and recorded, and every other file is imported before the run ends with an error", async (t) => {
+test("R-SRC-23, R-TGT-15, R-TGT-16, R-LOG-20: a file whose content differs from the one at its path in the collection is kept beside it under a number and reported, and importing it again adds nothing", async (t) => {
   const temporary = temporaryDirectory(t);
   const { tcDirectory } = makeTcCopy(temporary);
   const folder = makeFolder(temporary, { "soup.txt": "soup" });
+  const stored = storedDirectory(tcDirectory);
   await importFolder(folder, tcDirectory);
   writeFileUnder(folder, "soup.txt", "soup, edited");
   writeFileUnder(folder, "cake.txt", "cake");
   const entries = collectEntries(t);
 
+  await importFolder(folder, tcDirectory);
+  await importFolder(folder, tcDirectory);
+
+  assert.deepEqual(contentNamesOf(stored), [
+    "cake.txt",
+    "soup-2.txt",
+    "soup.txt",
+  ]);
+  assert.equal(readFileSync(path.join(stored, "soup.txt"), "utf8"), "soup");
+  assert.equal(
+    readFileSync(path.join(stored, "soup-2.txt"), "utf8"),
+    "soup, edited",
+  );
+  const files = manifestOf(stored).files as Record<string, unknown>[];
+  assert.equal(
+    files.find((entry) => entry.file === "soup-2.txt")!.suppliedPath,
+    "moon-laptop/soup.txt",
+  );
+  assert.deepEqual(receiptsOf(stored, ".error.json"), []);
+  assert.deepEqual(
+    entries
+      .filter((entry) => entry.event === "kept-both")
+      .map((entry) => [entry.verbose, entry.from, entry.to, entry.heldAt]),
+    [
+      [
+        undefined,
+        path.join(folder, "soup.txt"),
+        path.join(stored, "soup-2.txt"),
+        path.join(stored, "soup.txt"),
+      ],
+    ],
+  );
+  assert.deepEqual(
+    entries
+      .filter((entry) => entry.event === "import")
+      .map((entry) => [entry.files, entry.leftOut]),
+    [
+      [2, 0],
+      [0, 0],
+    ],
+  );
+});
+
+test("R-TGT-16, R-SRC-14: a file takes the next number whose name its directory's manifest does not have, in a dry run as in a real one", async (t) => {
+  const temporary = temporaryDirectory(t);
+  const { tcDirectory } = makeTcCopy(temporary);
+  const folder = makeFolder(temporary, {
+    "notes.tar.gz": "first",
+    "notes.tar-2.gz": "a file of that name",
+  });
+  const stored = storedDirectory(tcDirectory);
+  await importFolder(folder, tcDirectory);
+  const entries = collectEntries(t);
+  const transfers = () =>
+    entries
+      .filter((entry) => entry.event === "transfer")
+      .map((entry) => entry.to);
+
+  writeFileUnder(folder, "notes.tar.gz", "second");
+  await importFolder(folder, tcDirectory, true);
+  assert.deepEqual(transfers(), [path.join(stored, "notes.tar-3.gz")]);
+  assert.equal(existsSync(path.join(stored, "notes.tar-3.gz")), false);
+  entries.length = 0;
+
+  await importFolder(folder, tcDirectory);
+  assert.deepEqual(transfers(), [path.join(stored, "notes.tar-3.gz")]);
+  entries.length = 0;
+
+  writeFileUnder(folder, "notes.tar.gz", "third");
+  await importFolder(folder, tcDirectory);
+  assert.deepEqual(transfers(), [path.join(stored, "notes.tar-4.gz")]);
+});
+
+test("R-TGT-15: a photo dated by its modification time, imported again once that time has changed, is held already, and is not stored a second time", async (t) => {
+  const temporary = temporaryDirectory(t);
+  const { tcDirectory } = makeTcCopy(temporary);
+  const folder = path.join(temporary, "trip");
+  // A JPEG with no Exif date and no date in its name
+  const file = path.join(folder, "scan.jpg");
+  mkdirSync(folder);
+  writeFileSync(file, Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
+  utimesSync(file, new Date(2019, 6, 15), new Date(2019, 6, 15));
+  await importFolder(folder, tcDirectory);
+  assert.equal(
+    existsSync(path.join(tcDirectory, "2019/2019-07/scan.jpg")),
+    true,
+  );
+  utimesSync(file, new Date(2020, 0, 15), new Date(2020, 0, 15));
+
+  await importFolder(folder, tcDirectory);
+
+  assert.equal(existsSync(path.join(tcDirectory, "2020")), false);
+});
+
+test("R-MFILE-7: an import into a TC Copy holding a manifest that cannot be read, in a directory it does not fill, stops with nothing written", async (t) => {
+  const temporary = temporaryDirectory(t);
+  const { tcDirectory } = makeTcCopy(temporary);
+  writeFileUnder(tcDirectory, "2019/.turbo-collection/manifest.json", "{");
+
   await assert.rejects(
-    importFolder(folder, tcDirectory),
-    /1 file left out of the collection/,
+    importFolder(makeFolder(temporary, { "a.txt": "a" }), tcDirectory),
   );
 
-  assert.equal(
-    readFileSync(storedDirectory(tcDirectory, "soup.txt"), "utf8"),
-    "soup",
-  );
-  assert.equal(
-    readFileSync(storedDirectory(tcDirectory, "cake.txt"), "utf8"),
-    "cake",
-  );
-  const errorFile = onlyReceiptOf(
-    storedDirectory(tcDirectory),
-    "-main.error.json",
-  );
-  assert.match(
-    (errorFile.importErrors as { message: string }[])[0]!.message,
-    /soup\.txt" is left out: .* holds other content/,
-  );
-  assert.ok(
-    entries.some(
-      (entry) => entry.event === "error" && entry.outcome === "failure",
-    ),
-  );
+  assert.equal(existsSync(path.join(tcDirectory, "local-folder")), false);
 });
 
 test("R-TGT-13: a file the manifest does not list is not in the collection, and an import writes over it and lists it", async (t) => {
@@ -694,7 +775,7 @@ function listedNamesOf(directory: string): string[] {
   );
 }
 
-test("R-TGT-14, R-SRC-23: a file whose name differs from a listed file's only in letter case is that file, and is left out where its content differs", async (t) => {
+test("R-TGT-14, R-TGT-16: a file whose name differs from a listed file's only in letter case is at that file's path, and is numbered where its content differs", async (t) => {
   const temporary = temporaryDirectory(t);
   const { tcDirectory } = makeTcCopy(temporary);
   await importFolder(
@@ -702,18 +783,19 @@ test("R-TGT-14, R-SRC-23: a file whose name differs from a listed file's only in
     tcDirectory,
   );
 
-  await assert.rejects(
-    importFolder(
-      makeFolder(path.join(temporary, "second"), { "photo.jpg": "second" }),
-      tcDirectory,
-    ),
-    /1 file left out of the collection/,
+  await importFolder(
+    makeFolder(path.join(temporary, "second"), { "photo.jpg": "second" }),
+    tcDirectory,
   );
 
   const stored = storedDirectory(tcDirectory);
-  assert.deepEqual(contentNamesOf(stored), ["Photo.jpg"]);
+  assert.deepEqual(contentNamesOf(stored), ["Photo.jpg", "photo-2.jpg"]);
   assert.equal(readFileSync(path.join(stored, "Photo.jpg"), "utf8"), "first");
-  assert.deepEqual(listedNamesOf(stored), ["Photo.jpg"]);
+  assert.equal(
+    readFileSync(path.join(stored, "photo-2.jpg"), "utf8"),
+    "second",
+  );
+  assert.deepEqual(listedNamesOf(stored), ["photo-2.jpg", "Photo.jpg"]);
 });
 
 test("R-TGT-14, R-SRC-8: a file whose name differs from a listed file's only in letter case, with identical content, is in the collection already", async (t) => {
@@ -735,7 +817,7 @@ test("R-TGT-14, R-SRC-8: a file whose name differs from a listed file's only in 
   assert.equal(receiptsOf(stored, ".arrival.json").length, 1);
 });
 
-test("R-TGT-14: a file whose name differs from a listed file's only in Unicode normalization is that file", async (t) => {
+test("R-TGT-14: a file whose name differs from a listed file's only in Unicode normalization is at that file's path", async (t) => {
   const temporary = temporaryDirectory(t);
   const { tcDirectory } = makeTcCopy(temporary);
   const composed = "café.txt";
@@ -745,17 +827,21 @@ test("R-TGT-14: a file whose name differs from a listed file's only in Unicode n
     tcDirectory,
   );
 
-  await assert.rejects(
-    importFolder(
-      makeFolder(path.join(temporary, "second"), { [decomposed]: "second" }),
-      tcDirectory,
-    ),
-    /1 file left out of the collection/,
+  await importFolder(
+    makeFolder(path.join(temporary, "second"), { [decomposed]: "second" }),
+    tcDirectory,
   );
 
   const stored = storedDirectory(tcDirectory);
-  assert.deepEqual(contentNamesOf(stored), [composed]);
+  assert.equal(contentNamesOf(stored).length, 2);
   assert.equal(readFileSync(path.join(stored, composed), "utf8"), "first");
+  assert.equal(
+    readFileSync(
+      path.join(stored, decomposed.replace(".txt", "-2.txt")),
+      "utf8",
+    ),
+    "second",
+  );
 });
 
 test("R-TGT-14: an import writes into a directory a TC Copy holds under another spelling of its name, and makes no second one", async (t) => {
@@ -777,7 +863,7 @@ test("R-TGT-14: an import writes into a directory a TC Copy holds under another 
   assert.deepEqual(listedNamesOf(photos), ["one.jpg", "two.jpg"]);
 });
 
-test("R-TGT-14, R-SRC-14: of two spellings of one name in an Imported directory, one is imported and the other compared with it, in a dry run as in a real one", async (t) => {
+test("R-TGT-14, R-SRC-14: of two spellings of one name in an Imported directory, one keeps its name and the other is numbered, in a dry run as in a real one", async (t) => {
   const temporary = temporaryDirectory(t);
   const { tcDirectory } = makeTcCopy(temporary);
   const folder = makeFolder(temporary, { "a.txt": "lower", "A.txt": "upper" });
@@ -786,21 +872,22 @@ test("R-TGT-14, R-SRC-14: of two spellings of one name in an Imported directory,
     return;
   }
 
-  await assert.rejects(
-    importFolder(folder, tcDirectory, true),
-    /1 file left out of the collection/,
-  );
-  assert.equal(existsSync(storedDirectory(tcDirectory)), false);
+  const stored = storedDirectory(tcDirectory);
+  const entries = collectEntries(t);
 
-  await assert.rejects(
-    importFolder(folder, tcDirectory),
-    /1 file left out of the collection/,
+  await importFolder(folder, tcDirectory, true);
+  assert.deepEqual(
+    entries
+      .filter((entry) => entry.event === "transfer")
+      .map((entry) => entry.to),
+    [path.join(stored, "A.txt"), path.join(stored, "a-2.txt")],
   );
-  assert.deepEqual(contentNamesOf(storedDirectory(tcDirectory)), ["A.txt"]);
-  assert.equal(
-    readFileSync(storedDirectory(tcDirectory, "A.txt"), "utf8"),
-    "upper",
-  );
+  assert.equal(existsSync(stored), false);
+
+  await importFolder(folder, tcDirectory);
+  assert.deepEqual(contentNamesOf(stored), ["A.txt", "a-2.txt"]);
+  assert.equal(readFileSync(path.join(stored, "A.txt"), "utf8"), "upper");
+  assert.equal(readFileSync(path.join(stored, "a-2.txt"), "utf8"), "lower");
 });
 
 test("R-SRC-26, R-MFILE-2: a file named .turbo-collection is left out and recorded, since its directory's meta files go there, and every other file is imported", async (t) => {
@@ -1075,7 +1162,7 @@ test("R-PHOTO-11, R-SRC-14: a photo whose subdirectory holds its name too goes o
   );
 });
 
-test("R-PHOTO-11, R-SRC-23, R-SRC-26: a different photo supplied at the path that the photo holding its name was supplied at is left out and recorded, and the run ends with an error", async (t) => {
+test("R-PHOTO-11, R-TGT-16: a different photo supplied at the path that the photo holding its name was supplied at is kept beside it under a number", async (t) => {
   const temporary = temporaryDirectory(t);
   const { tcDirectory } = makeTcCopy(temporary);
   const first = path.join(temporary, "first", "trip");
@@ -1084,20 +1171,13 @@ test("R-PHOTO-11, R-SRC-23, R-SRC-26: a different photo supplied at the path tha
   copyPhotos(second, { "camera/IMG_0101.JPG": "phone/IMG_0102.JPG" });
 
   await importFolder(first, tcDirectory);
-  await assert.rejects(
-    importFolder(second, tcDirectory),
-    /1 file left out of the collection/,
-  );
+  await importFolder(second, tcDirectory);
 
   const month = path.join(tcDirectory, "2019/2019-07");
-  assert.deepEqual(readdirSync(month).sort(), [
-    ".turbo-collection",
-    "IMG_0101.JPG",
-  ]);
-  const errorFile = onlyReceiptOf(month, "-main.error.json");
-  assert.match(
-    (errorFile.importErrors as { message: string }[])[0]!.message,
-    /camera[\\/]IMG_0101\.JPG" is left out: .* holds other content/,
+  assert.deepEqual(contentNamesOf(month), ["IMG_0101-2.JPG", "IMG_0101.JPG"]);
+  assert.deepEqual(
+    readFileSync(path.join(month, "IMG_0101-2.JPG")),
+    readFileSync(path.join(MoonPhotos, "phone/IMG_0102.JPG")),
   );
 });
 

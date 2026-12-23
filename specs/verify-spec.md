@@ -52,11 +52,12 @@ action.
 > **Example.** Verification only reports; a verifier that "repaired" could
 > overwrite a good copy with a bad one.
 
-**R-INT-7.** On a mismatch between two TC Copies' **content files** at one path,
-Turbo-Collection MUST report **which TC Copies differ** and MUST NOT treat any
-TC Copy as authoritative. Choosing which TC Copy survives is a human decision.
-This requirement MUST NOT be applied to meta files, which are each TC Copy's own
-records and are expected to differ between TC Copies.
+**R-INT-7.** Where two TC Copies have **content files** of differing content at
+one path, those are separate Content Files (`turbo-collection-spec.md`
+R-TGT-16), and Turbo-Collection MUST NOT treat either TC Copy as authoritative.
+Choosing whether one of those files goes is a human decision. This requirement
+MUST NOT be applied to meta files, which are each TC Copy's own records and are
+expected to differ between TC Copies.
 
 **R-INT-8.** Turbo-Collection MUST report a **content file** that is **extra**
 (present on disk, absent from its directory's manifest) as a finding, in
@@ -89,10 +90,14 @@ NOT report a file as **ok**, since it compares no checksum.
 
 **R-INT-12.** A verify copies MUST report every Content File that a manifest of
 one TC Copy it acts on lists and that no manifest of another TC Copy it acts on
-lists at a matching path relative to each TC Directory, naming each TC Copy that
-lacks that Content File. A verify copies MUST also report every path at which
-manifests of two TC Copies it acts on list a Content File with differing
-checksums, naming which TC Copies differ (R-INT-7).
+lists, naming each TC Copy that lacks that Content File. A manifest lists that
+Content File where its entry states an identical checksum and is either at a
+matching path relative to each TC Directory or of an identical Supplied Path
+(`turbo-collection-spec.md` R-TGT-15).
+
+> **Example.** `main` and `home` each hold both versions of `docs/notes.pdf`,
+> and `docs/notes-2.pdf` is one version in `main` and the other in `home`. A
+> verify copies reports nothing about them.
 
 **R-INT-13.** A verify copies MUST report every TC Copy it acts on whose ignore
 file (`meta-file-spec.md` R-MFILE-20) differs in its patterns, or in their

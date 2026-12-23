@@ -55,9 +55,9 @@ one photo imported into two TC Copies converges rather than conflicting.
   an unexpected TC Copy causes no harm; it propagates and converges.
 - **A privileged collection to serialize layout-path collisions.** Were two
   different photos ever to compute one path, peers importing separately would
-  meet a _reported_ conflict when next mirrored, never silent loss, because
-  add-only never overwrites. Whether that collision can occur is a layout-spec
-  question, not grounds to privilege a drive.
+  each gain the other's photo when next mirrored (`R-TGT-16`), never silent
+  loss, because add-only never overwrites. Whether that collision can occur is a
+  layout-spec question, not grounds to privilege a drive.
 
 ## Deferred
 

@@ -360,7 +360,7 @@ test("R-PHOTO-8: a capture time stated with an offset is certain, and one stated
 
   assert.equal(isUncertain(withOffset!), false);
   assert.equal(withNone?.readFrom, "capture time with no offset");
-  assert.equal(isUncertain(withNone!), true);
+  assert.equal(isUncertain(withNone), true);
   assert.equal(withNone?.directory, "2018/2018-05");
 });
 

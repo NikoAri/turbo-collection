@@ -114,7 +114,13 @@ type BackupContext = {
   // How many things this backup reported as wrong
   problems: number;
   newReceiptFiles: NewReceiptFile[];
+  // Path of each file copied, or that a dry run would copy, where it went
+  copiedTo: Set<string>;
 };
+
+// What could not be copied out of one directory of a TC Copy, and that
+// directory in the TC Copy it was to be copied to.
+type MirrorErrors = { intoDirectory: string; messages: string[] };
 
 // What a mirror copied into one TC Copy (logging-spec.md R-LOG-16).
 type Copied = {
@@ -187,6 +193,7 @@ export async function backUp(
     dryRun,
     problems: 0,
     newReceiptFiles: [],
+    copiedTo: new Set(),
   };
   let tcCopyA: BackupTcCopy;
   let tcCopyB: BackupTcCopy;
@@ -212,7 +219,11 @@ export async function backUp(
     [tcCopyA, tcCopyB] = isTcCopyA ? [existing, created] : [created, existing];
   }
 
-  const plan = planMirror(tcCopyA.contents, tcCopyB.contents);
+  const plan = planMirror(
+    tcCopyA.contents,
+    tcCopyB.contents,
+    compileIgnorePatterns(readIgnoreFile(isTcCopyA ? rootA : rootB)),
+  );
   reportPlan(context, plan, tcCopyA, tcCopyB);
 
   // Each TC Copy is written to in turn, and a failure against one is reported
@@ -239,6 +250,7 @@ export async function backUp(
     });
   }
   writeNewReceiptFilesIntoOtherTcCopies(context);
+  reportSeparated(context, plan, tcCopyA, tcCopyB);
 
   if (context.problems > 0) {
     throw new TcError(
@@ -512,9 +524,9 @@ function reportError(
 }
 
 // Reports what `plan` found wrong in TC Copies `a` and `b`, which a mirror
-// copies nowhere: a file no manifest lists (R-BACKUP-12), a file whose
-// manifests state two checksums (R-BACKUP-4, verify-spec.md R-INT-7), a
-// directory of two provenances (R-BACKUP-14), a path held in two spellings
+// copies nowhere: a file no manifest lists (R-BACKUP-12), a file whose path has
+// other content and which has no other place either, a directory of two
+// provenances (R-BACKUP-14), a path held in two spellings
 // (turbo-collection-spec.md R-TGT-14), and an entry of a `.turbo-collection`
 // directory that is no meta file (meta-file-spec.md R-MFILE-1).
 function reportPlan(
@@ -523,11 +535,19 @@ function reportPlan(
   a: BackupTcCopy,
   b: BackupTcCopy,
 ): void {
-  for (const [tcCopy, copyPlan] of [
-    [a, plan.a],
-    [b, plan.b],
+  for (const [tcCopy, copyPlan, other] of [
+    [a, plan.a, b],
+    [b, plan.b, a],
   ] as const) {
     const tcCopyName = tcCopy.tcConfig.tcCopyName;
+    for (const { from, to, reason } of copyPlan.unplaced) {
+      const file = path.join(other.root, from);
+      reportError(
+        context,
+        `"${file}" is not copied to TC Copy "${tcCopyName}": its path there has other content, and it cannot be stored as "${to}" either, since ${reason}.`,
+        file,
+      );
+    }
     for (const unlisted of copyPlan.unlisted) {
       const file = path.join(tcCopy.root, unlisted);
       reportError(
@@ -554,13 +574,6 @@ function reportPlan(
   }
   const nameA = a.tcConfig.tcCopyName;
   const nameB = b.tcConfig.tcCopyName;
-  for (const difference of plan.differing) {
-    reportError(
-      context,
-      `"${difference.path}" differs between TC Copy "${nameA}" (checksum ${difference.a.checksum}) and TC Copy "${nameB}" (checksum ${difference.b.checksum}), so neither is copied over the other. Which to keep is for a person to decide.`,
-      path.join(a.root, difference.path),
-    );
-  }
   for (const mismatch of plan.mismatched) {
     const { a: inA, b: inB } = mismatch;
     reportError(
@@ -571,9 +584,45 @@ function reportPlan(
   }
 }
 
+// Reports each path at which TC Copies `a` and `b` have differing content, once
+// a file of one is stored in the other (R-BACKUP-4, logging-spec.md R-LOG-20).
+// It is no problem: each is a file of its own from then on, and no later backup
+// reports it (turbo-collection-spec.md R-TGT-16).
+function reportSeparated(
+  context: BackupContext,
+  plan: MirrorPlan,
+  a: BackupTcCopy,
+  b: BackupTcCopy,
+): void {
+  const nameA = a.tcConfig.tcCopyName;
+  const nameB = b.tcConfig.tcCopyName;
+  for (const { path: differingPath, intoA, intoB } of plan.separated) {
+    const stored = [
+      { into: a, from: nameB, to: intoA },
+      { into: b, from: nameA, to: intoB },
+    ].flatMap(({ into, from, to }) =>
+      to !== undefined && context.copiedTo.has(path.join(into.root, to))
+        ? [{ from, into: into.tcConfig.tcCopyName, to }]
+        : [],
+    );
+    if (stored.length > 0) {
+      logger.log({
+        event: "kept-both",
+        path: differingPath,
+        stored,
+        toString: () =>
+          `"${differingPath}" is a different file in "${nameA}" and in "${nameB}". Both ${context.dryRun ? "would be" : "are"} kept: ${stored.map(({ from, into, to }) => `the one from "${from}" goes to "${to}" in "${into}"`).join(", and ")}.`,
+      });
+    }
+  }
+}
+
 // Copies into TC Copy `into` from TC Copy `from` what `copyPlan` names, adding
 // what it copies to `copied`. A TC Copy that cannot be written at all ends this
-// at once, with an error (R-BACKUP-8).
+// at once, with an error (R-BACKUP-8). What could not be copied is recorded
+// either way, in an error file of each directory of `from` it was to be copied
+// from (meta-file-spec.md R-MFILE-13): one file for each, though files of one
+// directory can go to several.
 function mirrorInto(
   context: BackupContext,
   into: BackupTcCopy,
@@ -581,8 +630,17 @@ function mirrorInto(
   copyPlan: CopyPlan,
   copied: Copied,
 ): void {
-  for (const copying of copyPlan.directories) {
-    mirrorDirectory(context, into, from, copying, copied);
+  const errors = new Map<string, MirrorErrors>();
+  try {
+    for (const copying of copyPlan.directories) {
+      mirrorDirectory(context, into, from, copying, copied, errors);
+    }
+  } finally {
+    for (const [fromDirectory, { intoDirectory, messages }] of errors) {
+      recordMirrorErrors(context, fromDirectory, into, intoDirectory, {
+        mirrorErrors: messages.map((message) => ({ message })),
+      });
+    }
   }
 }
 
@@ -592,19 +650,19 @@ function mirrorInto(
 // manifest lists those that match (R-BACKUP-9, R-BACKUP-12, R-BACKUP-13,
 // turbo-collection-spec.md R-TGT-13). Then it gets its arrival file
 // (verify-spec.md R-REC-5), and the receipt files the other TC Copy holds there
-// (R-REC-6). A file that cannot be copied is recorded in an error file of
-// the TC Copy it was to be copied from (meta-file-spec.md R-MFILE-13).
+// (R-REC-6). A file that cannot be copied is added to `errors`, under its
+// directory in TC Copy `from`.
 function mirrorDirectory(
   context: BackupContext,
   into: BackupTcCopy,
   from: BackupTcCopy,
   copying: DirectoryCopying,
   copied: Copied,
+  errors: Map<string, MirrorErrors>,
 ): void {
   const intoDirectory = path.join(into.root, copying.to);
   const fromDirectory = path.join(from.root, copying.from);
-  const errors: string[] = [];
-  const entries: ManifestEntry[] = [];
+  const written: FileCopying[] = [];
 
   // A file this directory's manifest lists, and which is not here, is taken
   // out of that manifest before it is written again, so that what a stopped
@@ -628,25 +686,21 @@ function mirrorDirectory(
   for (const file of copying.files) {
     const entry = copyFile(context, into, from, copying, file, errors);
     if (entry !== undefined) {
-      entries.push(entry);
+      written.push(file);
       copied.files++;
       copied.bytes += entry.size;
+      context.copiedTo.add(path.join(intoDirectory, entry.file));
     }
   }
   if (context.dryRun) {
     return;
   }
 
-  if (entries.length > 0) {
-    listAndRecordArrival(context, into, from, copying, kept, entries);
+  if (written.length > 0) {
+    listAndRecordArrival(context, into, from, copying, kept, written);
   }
   for (const name of copying.receiptFiles) {
     copyReceiptFile(context, into, fromDirectory, intoDirectory, name);
-  }
-  if (errors.length > 0) {
-    recordMirrorErrors(context, fromDirectory, into, intoDirectory, {
-      mirrorErrors: errors.map((message) => ({ message })),
-    });
   }
 }
 
@@ -668,14 +722,20 @@ function copyFile(
   from: BackupTcCopy,
   copying: DirectoryCopying,
   file: FileCopying,
-  errors: string[],
+  errors: Map<string, MirrorErrors>,
 ): ManifestEntry | undefined {
-  const source = path.join(from.root, copying.from, file.from);
+  const own = file.elsewhere ?? copying;
+  const fromDirectory = path.join(from.root, own.from);
+  const source = path.join(fromDirectory, file.from);
   const target = path.join(into.root, copying.to, file.entry.file);
   const fail = (reason: string): undefined => {
     const message = `"${source}" is not copied to TC Copy "${into.tcConfig.tcCopyName}": ${reason}`;
     reportError(context, message, source);
-    errors.push(message);
+    const recorded = errors.getOrInsert(fromDirectory, {
+      intoDirectory: path.join(into.root, own.to),
+      messages: [],
+    });
+    recorded.messages.push(message);
     return undefined;
   };
 
@@ -756,23 +816,26 @@ function logTransfer(
   });
 }
 
-// Lists `entries`, each of a file just written, in the manifest of a directory
-// of TC Copy `into`, beside `kept`, the entries it keeps for other files. A
-// directory with no manifest gets one holding every field of TC Copy `from`'s
-// manifest (R-BACKUP-13). Then writes that directory's arrival file over the
-// content files it now holds (meta-file-spec.md R-MFILE-14, R-MFILE-15).
+// Lists `written`, each a file just written, in the manifest of a directory of
+// TC Copy `into`, beside `kept`, the entries it keeps for other files. A
+// directory with no manifest gets one holding every field of a manifest that
+// lists such a file in TC Copy `from` (R-BACKUP-13). Then writes that
+// directory's arrival file over the content files it now holds
+// (meta-file-spec.md R-MFILE-14, R-MFILE-15).
 function listAndRecordArrival(
   context: BackupContext,
   into: BackupTcCopy,
   from: BackupTcCopy,
   copying: DirectoryCopying,
   kept: readonly ManifestEntry[],
-  entries: readonly ManifestEntry[],
+  written: readonly FileCopying[],
 ): void {
+  const entries = written.map((file) => file.entry);
   const intoDirectory = path.join(into.root, copying.to);
   const held = into.contents.directories.get(copying.to);
+  const listedIn = (written[0]!.elsewhere ?? copying).from;
   const manifest =
-    held?.manifest ?? from.contents.directories.get(copying.from)!.manifest!;
+    held?.manifest ?? from.contents.directories.get(listedIn)!.manifest!;
   const files = [...kept, ...entries];
   writeManifest(intoDirectory, { ...manifest, files });
 

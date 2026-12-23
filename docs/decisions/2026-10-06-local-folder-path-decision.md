@@ -1,4 +1,4 @@
-# A local folder is stored under its own name, and a clash is reported, not prevented
+# A local folder is stored under its own name, and a clash keeps both files
 
 **Status:** Accepted **Date:** 2026-10-06
 
@@ -15,8 +15,8 @@ Two costs are accepted.
 
 - **Two folders with one name share a directory.** A file with one path and one
   content in both is one file. A file whose path already holds different content
-  stays out, the conflict is reported, and the run exits non-zero (`R-SRC-23`).
-  Nothing prevents the clash; it is made visible.
+  is a separate file, kept beside it under a number (`R-TGT-16`,
+  [the import-conflict decision](2026-12-23-import-conflict-decision.md)).
 - **A folder with no name is refused.** A drive root has no name to lead a path,
   so its folders are imported one at a time, and a loose file in a root has no
   way in.

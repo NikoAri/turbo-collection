@@ -44,13 +44,21 @@ import {
   ensureNoLinkInPath,
   ensureNotInsideTcCopy,
   isTcDirectory,
+  numberedName,
   pathKeyOf,
 } from "./paths.ts";
 import {
   isUncertain,
+  PhotoPathLayout,
   photoPlaceOf,
+  subdirectoryFor,
   type PhotoPlace,
 } from "./photo-path-layout.ts";
+import {
+  heldEntriesOf,
+  readTcCopy,
+  type TcCopyContents,
+} from "./tc-copy-contents.ts";
 import {
   compileIgnorePatterns,
   readIgnorePatterns,
@@ -79,7 +87,7 @@ const LocalFolderStamp = {
   version: LocalFolderImporterSpecVersion,
 };
 const PhotoPathLayoutStamp = {
-  specId: "photo-path-layout",
+  specId: PhotoPathLayout,
   version: PhotoPathLayoutSpecVersion,
 };
 const SuppliedPathLayoutStamp = {
@@ -109,6 +117,11 @@ type ImportContext = {
   files: number;
   bytes: number;
   leftOut: number;
+  // Whether this TC Copy's ignore file ignores a path (R-LOCALFOLDER-3)
+  isIgnored: IsIgnored;
+  // Entries of files this TC Copy held as this import began, under their
+  // Supplied paths' keys (turbo-collection-spec.md R-TGT-15)
+  heldFrom: Map<string, ManifestEntry[]>;
   // Where each directory of this TC Copy that this import has placed goes,
   // under its path's key (turbo-collection-spec.md R-TGT-14)
   placed: Map<string, string>;
@@ -126,11 +139,11 @@ type ImportContext = {
 //
 // Both directories, that TC Copy's configuration, its collection's lock and
 // every entry of `importDirectory` are checked before a file is written, and
-// so is a TC Copy this import makes, which is made only then. Each directory
-// of that TC Copy is then filled in turn, and what stops a run in one, such as
-// a manifest that does not parse, stops it there. A file left out is an error
-// once this import has done all else, so its run exits with a non-zero status
-// (R-SRC-23, R-SRC-24, R-SRC-26).
+// so is a TC Copy this import makes, which is made only then. What an existing
+// TC Copy holds is read before that too, so a manifest there that does not
+// parse stops this run with nothing written. A file left out is an error once
+// this import has done all else, so its run exits with a non-zero status
+// (R-SRC-24, R-SRC-26).
 export async function importIntoTcCopy(
   { importDirectory, tcDirectory: givenTcDirectory, dryRun }: ImportArgs,
   runId: string,
@@ -179,6 +192,10 @@ export async function importIntoTcCopy(
   }
   ensureRegularFilesOnly(importedDirectory, listing.notRegular);
   const { layout, placed } = placeItems(listing.items, isIgnored);
+  const heldFrom =
+    newTcCopy === undefined
+      ? bySuppliedPath(readTcCopy(tcDirectory, isIgnored))
+      : new Map<string, ManifestEntry[]>();
 
   if (newTcCopy !== undefined) {
     if (!dryRun) {
@@ -195,6 +212,8 @@ export async function importIntoTcCopy(
     files: 0,
     bytes: 0,
     leftOut: 0,
+    isIgnored,
+    heldFrom,
     placed: new Map(),
     held: new Map(),
   };
@@ -235,6 +254,16 @@ export async function importIntoTcCopy(
       `${countOfFiles(context.leftOut)} left out of the collection, named above. Every other file ${dryRun ? "would be" : "was"} imported.`,
     );
   }
+}
+
+// Entries of files `contents` holds, under their Supplied paths' keys
+// (turbo-collection-spec.md R-TGT-15).
+function bySuppliedPath(
+  contents: TcCopyContents,
+): Map<string, ManifestEntry[]> {
+  return Map.groupBy(heldEntriesOf(contents), (entry) =>
+    pathKeyOf(entry.suppliedPath),
+  );
 }
 
 // "1 file", or "2 files".
@@ -314,7 +343,7 @@ function isAtOrInside(directory: string, other: string): boolean {
 // Copy is found as it is looked through.
 function ensureImportable(directory: string): void {
   const stats = statSync(directory, { throwIfNoEntry: false });
-  if (stats === undefined || !stats.isDirectory()) {
+  if (!stats?.isDirectory()) {
     throw new TcError(
       `"${directory}" is not a directory, so nothing is imported from it.`,
     );
@@ -488,43 +517,10 @@ function byDirectory(
   );
   for (const { item, directory, layout } of sorted) {
     const key = pathKeyOf(directory);
-    const spelling = spellings.get(key) ?? directory;
-    spellings.set(key, spelling);
-    const group = groups.get(spelling) ?? { layout, items: [] };
-    group.items.push(item);
-    groups.set(spelling, group);
+    const spelling = spellings.getOrInsert(key, directory);
+    groups.getOrInsert(spelling, { layout, items: [] }).items.push(item);
   }
   return groups;
-}
-
-// Where photo-path layout puts a photo supplied as `suppliedPath`, whose name
-// `relativeDirectory` holds with other content, supplied as
-// `heldSuppliedPath` (photo-path-layout-spec.md R-PHOTO-11): a subdirectory
-// of its month's directory, named by as few last directories of
-// `suppliedPath` as differ from as many of `heldSuppliedPath`'s, compared as
-// R-TGT-14 compares paths. Each try takes more directories than
-// `relativeDirectory` already takes below its month, so a photo moved on
-// never comes back. Undefined where no directory differs, and that photo is
-// left out (import-spec.md R-SRC-23).
-function subdirectoryFor(
-  relativeDirectory: string,
-  suppliedPath: string,
-  heldSuppliedPath: string,
-): string | undefined {
-  const [year, month, ...taken] = relativeDirectory.split("/");
-  const directoriesOf = (supplied: string): string[] =>
-    supplied.split("/").slice(0, -1);
-  const arriving = directoriesOf(suppliedPath);
-  const held = directoriesOf(heldSuppliedPath);
-  const keyOf = (segments: readonly string[]): string =>
-    pathKeyOf(segments.join("/"));
-  for (let count = taken.length + 1; count <= arriving.length; count++) {
-    const last = arriving.slice(-count);
-    if (keyOf(last) !== keyOf(held.slice(-count))) {
-      return [year, month, ...last].join("/");
-    }
-  }
-  return undefined;
 }
 
 // Where a directory goes in a TC Copy, as `placeDirectory` finds it: at
@@ -597,14 +593,10 @@ function heldIn(
 ): Map<string, string[]> {
   let held = context.held.get(directory);
   if (held === undefined) {
-    held = new Map();
     const names = lstatSync(directory, { throwIfNoEntry: false })?.isDirectory()
       ? readdirSync(directory)
       : [];
-    for (const name of names) {
-      const key = pathKeyOf(name);
-      held.set(key, [...(held.get(key) ?? []), name]);
-    }
+    held = Map.groupBy(names, (name) => pathKeyOf(name));
     context.held.set(directory, held);
   }
   return held;
@@ -617,10 +609,9 @@ function holdName(
   name: string,
 ): void {
   const held = heldIn(context, directory);
-  const key = pathKeyOf(name);
-  const spellings = held.get(key) ?? [];
+  const spellings = held.getOrInsert(pathKeyOf(name), []);
   if (!spellings.includes(name)) {
-    held.set(key, [...spellings, name]);
+    spellings.push(name);
   }
 }
 
@@ -637,6 +628,25 @@ function spellingIn(
     return name;
   }
   return held.length === 1 ? held[0]! : held;
+}
+
+// `name` with a number before its extension: whichever number from 2 up is
+// first to give a name whose key `isTaken` is false of, at whichever spelling
+// of it `directory` already holds (turbo-collection-spec.md R-TGT-14,
+// R-TGT-16). A number that `directory` holds in several spellings is passed by.
+function numberedNameFor(
+  context: ImportContext,
+  directory: string,
+  name: string,
+  isTaken: (key: string) => boolean,
+): string {
+  for (let number = 2; ; number++) {
+    const numbered = numberedName(name, number);
+    const spelling = spellingIn(context, directory, numbered);
+    if (typeof spelling === "string" && !isTaken(pathKeyOf(numbered))) {
+      return spelling;
+    }
+  }
 }
 
 // `names`, each in quotes, joined by "and".
@@ -674,33 +684,6 @@ function importIntoDirectory(
     });
     errors.push(message);
     context.leftOut++;
-  };
-
-  // A file whose name `target` holds with other content, supplied as
-  // `heldSuppliedPath`, goes on to a subdirectory under photo-path layout
-  // where its directories differ from that file's, and is otherwise left
-  // out, since an import never writes over a file (R-SRC-23).
-  const holdsOtherContent = (
-    item: Item,
-    target: string,
-    heldSuppliedPath: string,
-  ): void => {
-    const subdirectory =
-      layout.specId === PhotoPathLayoutStamp.specId
-        ? subdirectoryFor(
-            relativeDirectory,
-            item.suppliedPath,
-            heldSuppliedPath,
-          )
-        : undefined;
-    if (subdirectory === undefined) {
-      leaveOut(
-        item,
-        `"${target}" in the collection holds other content, and an import never writes over it.`,
-      );
-    } else {
-      moved.push({ item, directory: subdirectory, layout });
-    }
   };
 
   // A directory with no place leaves every file for it out, with no error
@@ -753,13 +736,44 @@ function importIntoDirectory(
   const listed = new Map<string, ManifestEntry[]>();
   const list = (entry: ManifestEntry): void => {
     entries.set(entry.file, entry);
-    const key = pathKeyOf(entry.file);
-    listed.set(key, [...(listed.get(key) ?? []), entry]);
+    listed.getOrInsert(pathKeyOf(entry.file), []).push(entry);
   };
   for (const entry of manifest?.files ?? []) {
     list(entry);
   }
   const wouldWrite = new Map<string, Arrival>();
+
+  // A name here for `item`, whose own name a file of other content has,
+  // supplied as `heldSuppliedPath`: a numbered one (turbo-collection-spec.md
+  // R-TGT-16). Undefined where `item` goes elsewhere or nowhere: under
+  // photo-path layout to a subdirectory, where its directories differ from that
+  // file's (R-PHOTO-11), and nowhere where that numbered name is ignored
+  // (R-LOCALFOLDER-3).
+  const otherNameFor = (
+    item: Item,
+    heldSuppliedPath: string,
+  ): string | undefined => {
+    const subdirectory =
+      layout.specId === PhotoPathLayoutStamp.specId
+        ? subdirectoryFor(
+            relativeDirectory,
+            item.suppliedPath,
+            heldSuppliedPath,
+          )
+        : undefined;
+    if (subdirectory !== undefined) {
+      moved.push({ item, directory: subdirectory, layout });
+      return undefined;
+    }
+    const name = numberedNameFor(
+      context,
+      directory,
+      nameOf(item.suppliedPath),
+      (key) => listed.has(key) || wouldWrite.has(key),
+    );
+    return context.isIgnored(`${relativeDirectory}/${name}`) ? undefined : name;
+  };
+
   let wrote = false;
   for (const item of items) {
     const entry = importFile(
@@ -769,7 +783,7 @@ function importIntoDirectory(
       listed,
       wouldWrite,
       leaveOut,
-      holdsOtherContent,
+      otherNameFor,
     );
     if (entry !== undefined) {
       list(entry);
@@ -816,19 +830,31 @@ function recordErrors(
 }
 
 // A file a dry run would write: where it is read from, its Supplied path, and
-// where it would go.
-type Arrival = { readPath: string; suppliedPath: string; target: string };
+// its length in bytes.
+type Arrival = { readPath: string; suppliedPath: string; size: number };
+
+// Throws where `target`, in a TC Copy, is a link or another entry that is
+// neither a file nor a directory (turbo-collection-core-spec.md R-CLI-19).
+function ensureFileOrDirectory(target: string): void {
+  const stats = lstatSync(target, { throwIfNoEntry: false });
+  if (stats !== undefined && !stats.isFile() && !stats.isDirectory()) {
+    throw new TcError(
+      `"${target}" in the TC Copy is neither a file nor a directory, such as a link, which Turbo-Collection does not follow.`,
+    );
+  }
+}
 
 // Imports `item` into `directory`, whose manifest's entries are `listed`,
 // each under its name's key, and returns an entry to list it with, or
-// undefined where it wrote nothing. A file listed under any spelling of its
-// name is that file (turbo-collection-spec.md R-TGT-14): with identical
-// content it is in its collection already (R-SRC-8), and with other content
-// it goes to `holdsOtherContent`. A dry run lists nothing, so it keeps each
-// file it would write in `wouldWrite`, and compares a later spelling of that
-// name with it, as a real import would. A file that cannot be read or written
-// is left out, and one that a TC Copy cannot take at all, such as on a full
-// drive, ends its run (R-SRC-26).
+// undefined where it wrote nothing. A file its TC Copy holds already is not
+// written again (turbo-collection-spec.md R-TGT-15, R-SRC-8). A file listed
+// under any spelling of its name is at that file's path (R-TGT-14), and where
+// its content differs, `item` is written under whichever name `otherNameFor`
+// gives, if any (R-TGT-16). A dry run lists nothing, so it keeps each file it
+// would write in `wouldWrite`, and compares a later spelling of that name with
+// it, as a real import would. A file that cannot be read or written is left
+// out, and one that a TC Copy cannot take at all, such as on a full drive, ends
+// its run (R-SRC-26).
 function importFile(
   context: ImportContext,
   directory: string,
@@ -836,11 +862,7 @@ function importFile(
   listed: ReadonlyMap<string, readonly ManifestEntry[]>,
   wouldWrite: Map<string, Arrival>,
   leaveOut: (item: Item, reason: string) => void,
-  holdsOtherContent: (
-    item: Item,
-    target: string,
-    heldSuppliedPath: string,
-  ) => void,
+  otherNameFor: (item: Item, heldSuppliedPath: string) => string | undefined,
 ): ManifestEntry | undefined {
   if (!isPlaceable(item.suppliedPath)) {
     leaveOut(
@@ -874,75 +896,74 @@ function importFile(
     );
     return undefined;
   }
-  const name = entry?.file ?? spellingIn(context, directory, suppliedName);
-  if (typeof name !== "string") {
+  const ownName = entry?.file ?? spellingIn(context, directory, suppliedName);
+  if (typeof ownName !== "string") {
     leaveOut(
       item,
-      `"${directory}" holds it as ${quoted(name)}, which are one name.`,
+      `"${directory}" holds it as ${quoted(ownName)}, which are one name.`,
     );
     return undefined;
   }
-  const target = path.join(directory, name);
+  const ownTarget = path.join(directory, ownName);
+  ensureFileOrDirectory(ownTarget);
 
-  const targetStats = lstatSync(target, { throwIfNoEntry: false });
-  if (
-    targetStats !== undefined &&
-    !targetStats.isFile() &&
-    !targetStats.isDirectory()
-  ) {
-    throw new TcError(
-      `"${target}" in the TC Copy is neither a file nor a directory, such as a link, which Turbo-Collection does not follow.`,
-    );
-  }
-
+  // Content this item's own path or Supplied path is already held with, as far
+  // as sizes tell: its file is read only where one of them could be its own
+  const earlier = wouldWrite.get(key);
   let size: number;
+  let isHeld: boolean;
   try {
     size = statSync(item.readPath).size;
+    const checksums = [
+      ...(context.heldFrom.get(pathKeyOf(item.suppliedPath)) ?? []),
+      ...(entry === undefined ? [] : [entry]),
+    ]
+      .filter((held) => held.size === size)
+      .map((held) => held.checksum);
+    if (earlier?.size === size) {
+      checksums.push(checksumOf(earlier.readPath));
+    }
+    isHeld =
+      checksums.length > 0 && checksums.includes(checksumOf(item.readPath));
   } catch (e) {
     leaveOut(item, `it cannot be read (${(e as Error).message}).`);
     return undefined;
   }
-
-  if (entry !== undefined) {
-    let checksum: string | undefined;
-    try {
-      checksum = entry.size === size ? checksumOf(item.readPath) : undefined;
-    } catch (e) {
-      leaveOut(item, `it cannot be read (${(e as Error).message}).`);
-      return undefined;
-    }
-    if (checksum !== entry.checksum) {
-      holdsOtherContent(item, target, entry.suppliedPath);
-    }
+  if (isHeld) {
     return undefined;
   }
 
-  const earlier = wouldWrite.get(key);
-  if (earlier !== undefined) {
-    let same: boolean;
-    try {
-      same = checksumOf(earlier.readPath) === checksumOf(item.readPath);
-    } catch (e) {
-      leaveOut(item, `it cannot be read (${(e as Error).message}).`);
-      return undefined;
-    }
-    if (!same) {
-      holdsOtherContent(item, earlier.target, earlier.suppliedPath);
-    }
+  // Whichever file of other content has this item's own name
+  const inItsPlace = entry ?? earlier;
+  const name =
+    inItsPlace === undefined
+      ? ownName
+      : otherNameFor(item, inItsPlace.suppliedPath);
+  if (name === undefined) {
     return undefined;
   }
+  const target = path.join(directory, name);
+  ensureFileOrDirectory(target);
 
-  if (targetStats?.isDirectory()) {
+  if (lstatSync(target, { throwIfNoEntry: false })?.isDirectory()) {
     leaveOut(item, `"${target}" in the TC Copy is a directory.`);
     return undefined;
   }
 
+  // Logs `item` as written, or as a dry run would write it
+  const logWritten = (writtenSize: number): void => {
+    logTransfer(context, item.readPath, target, writtenSize);
+    if (inItsPlace !== undefined) {
+      logNumbered(context, item.readPath, target, ownTarget);
+    }
+  };
+
   if (context.dryRun) {
-    logTransfer(context, item.readPath, target, size);
-    wouldWrite.set(key, {
+    logWritten(size);
+    wouldWrite.set(pathKeyOf(name), {
       readPath: item.readPath,
       suppliedPath: item.suppliedPath,
-      target,
+      size,
     });
     return undefined;
   }
@@ -970,13 +991,32 @@ function importFile(
     return undefined;
   }
 
-  logTransfer(context, item.readPath, target, written.size);
+  logWritten(written.size);
   return {
     file: name,
     size: written.size,
     checksum: written.checksum,
     suppliedPath: item.suppliedPath,
   };
+}
+
+// Reports a file an import writes at `to`, or a dry run would write there,
+// under a numbered name, since a file of other content is at `heldAt`
+// (R-SRC-23, logging-spec.md R-LOG-20).
+function logNumbered(
+  context: ImportContext,
+  from: string,
+  to: string,
+  heldAt: string,
+): void {
+  logger.log({
+    event: "kept-both",
+    from,
+    to,
+    heldAt,
+    toString: () =>
+      `${context.dryRun ? "Would keep" : "Kept"} ${from} as ${to}, since ${heldAt} holds other content`,
+  });
 }
 
 // Logs a file an import writes, or a dry run would write (R-LOG-15).

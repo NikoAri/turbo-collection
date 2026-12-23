@@ -86,8 +86,8 @@ Per `language-requirement.md` R-LANG-5, this section is self-contained.
 - **Arrival.** One event of a directory's content reaching one TC Copy.
 
 - **Error.** One event of content a run handled failing to reach a TC Copy: an
-  item an import source offered that Turbo-Collection did not take, or a content
-  file that failed to reach a TC Copy it was being mirrored into.
+  item an import source offered that Turbo-Collection did not take, or a Content
+  File that Turbo-Collection tried to copy to another TC Copy and could not.
 
 - **Fixity.** Evidence that data has not changed, established by comparing
   checksums.
@@ -235,9 +235,9 @@ Copies (`verify-spec.md` R-REC-6), and a mirror error names a destination TC
 Copy that failed, which often cannot hold that file, so Turbo-Collection MUST
 record a mirror error in an error file on whichever TC Copy it is mirroring
 from, beside whatever content that failed transfer was driving from. A receipt
-MUST record every arrival of that directory's content at a TC Copy and every
-error. Turbo-Collection MUST NOT modify or delete a receipt file after writing
-it.
+MUST record every arrival of that directory's content at a TC Copy, and every
+import error and mirror error (R-MFILE-16). Turbo-Collection MUST NOT modify or
+delete a receipt file after writing it.
 
 **R-MFILE-14.** An arrival file MUST contain one arrival. Its fields MUST be:
 
@@ -287,8 +287,8 @@ directory. Its fields MUST be:
   to
 - `importErrors`, an array holding one object per import error: content that run
   could not place in its collection
-- `mirrorErrors`, an array holding one object per mirror error: content already
-  in its collection that run could not propagate to another TC Copy
+- `mirrorErrors`, an array holding one object per mirror error: a Content File
+  that run tried to copy to another TC Copy and could not
 
 An error file holds at least one error across both arrays (R-MFILE-13 writes one
 only when a run recorded an error), and MAY omit an array that holds none. Every
@@ -344,7 +344,7 @@ as real errors show what is needed.
 >   "tcCopyName": "main",
 >   "importErrors": [
 >     {
->       "message": "\"/Volumes/card/trip/IMG_0001.HEIC\" is left out: \"/Volumes/tc-main/2026/2026-08/IMG_0001.HEIC\" in the collection holds other content, and an import never writes over it."
+>       "message": "\"/Volumes/card/trip/IMG_0001.HEIC\" is left out: it cannot be read (permission denied)."
 >     }
 >   ]
 > }

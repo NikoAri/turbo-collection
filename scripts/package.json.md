@@ -12,33 +12,68 @@ recorded here so they do not come back by habit.
 ## The scripts carry no preference flags
 
 ```
-lint                   npm run lint:typecheck && npm run lint:format && npm run lint:spell
+check                  node helpers/scripts-runner.ts lint test
+check:all              node helpers/scripts-runner.ts lint test:all
+lint                   node helpers/scripts-runner.ts lint:typecheck lint:format lint:spell
 lint:typecheck         tsc
 lint:format            prettier --write .
 lint:spell             cspell .
 test                   node --test
 test:coverage          node --test --experimental-test-coverage
-test:windows-and-wsl   npm run test && wsl -e bash -ic "npm run test"
+test:wsl               wsl -e bash -ic "npm run test"
+test:windows-and-wsl   node helpers/scripts-runner.ts test test:wsl
+test:tunnels-macos     node helpers/tunnels-macos-test-runner.ts
+test:all               node helpers/scripts-runner.ts test test:wsl test:tunnels-macos
 update                 node helpers/package-json-npm-updater.ts
 ```
 
 The flags that do appear (`--write`, `--test`, `--experimental-test-coverage`,
-and the `-e` and `-ic` of `test:windows-and-wsl`) select a mode or turn on a
-capability; none tunes a preference, and that is the line worth holding. Each
-script is otherwise the tool's default behavior pointed at the current
-directory. `node --test` takes no path: it discovers `test/` and any `*.test.ts`
-on its own. `test:coverage` adds `--experimental-test-coverage` because Node
-exposes coverage no other way; it only reports and sets no threshold, so it
-never fails a run, and plain `test` stays without it.
+and the `-e` and `-ic` of `test:wsl`) select a mode or turn on a capability;
+none tunes a preference, and that is the line worth holding. Each script is
+otherwise the tool's default behavior pointed at the current directory.
+`node --test` takes no path: it discovers `test/` and any `*.test.ts` on its
+own. `test:coverage` adds `--experimental-test-coverage` because Node exposes
+coverage no other way; it only reports and sets no threshold, so it never fails
+a run, and plain `test` stays without it.
 
-`test:windows-and-wsl` runs `test` under Windows, then under Linux in WSL, from
-a Windows terminal, so one command covers Windows and the Linux that WSL runs on
+`test:windows-and-wsl` runs `test` under Windows and under Linux in WSL, from a
+Windows terminal, so one command covers Windows and the Linux that WSL runs on
 the same computer (R-CLI-15). `wsl -e` starts bash in this directory, and `-ic`
 makes that bash interactive, so it reads `~/.bashrc`, where WSL's Linux has Node
 on its `PATH`. Under macOS, `test` alone is the suite.
 
-**`update` is the exception: the one verb that runs a helper of this
-repository's own**, not a third-party tool. It invokes
+**`check`, `check:all`, `lint`, `test:windows-and-wsl`, `test:tunnels-macos`,
+`test:all` and `update` are the exceptions: each runs a helper of this
+repository's own**, not a third-party tool.
+
+`check`, `check:all`, `lint`, `test:windows-and-wsl` and `test:all` invoke
+[`scripts-runner.ts`](helpers/scripts-runner.ts), which runs the scripts it is
+given at once, since none of them waits on another. npm has no way to do that,
+and `&` does it in a Linux or macOS shell but not in Windows'. A script that
+fails stops no other, so one run reports everything there is to fix.
+`lint:format` writes files that both other linters, and under `check` the tests,
+read meanwhile. Measured on 2026-12-23 with every file badly formatted, no
+linter missed a finding and no test failed.
+
+`test:all` runs `test` on every supported operating system from a Windows
+terminal: Windows, Linux in WSL, and a Mac through `test:tunnels-macos`, whose
+needs it shares. Where no Mac is connected, that part fails and says so, and
+both others still report. `check:all` runs `lint` beside it, once, under Windows
+alone: a linter reads text, and gives one answer on every system.
+
+`test:tunnels-macos` runs the suite on a Mac from a Windows terminal, even where
+that Mac is on another network. It invokes
+[`tunnels-macos-test-runner.ts`](helpers/tunnels-macos-test-runner.ts), which
+goes through the tunnel VS Code runs on that Mac, as VS Code itself does, so the
+Mac needs no server of its own for this. Each run sends Windows' working tree,
+uncommitted edits included, to a new folder on the Mac, runs `npm ci` and
+`npm test` there, and ends with that suite's exit status. It needs `devtunnel`,
+Microsoft's command line for such tunnels, in WSL, signed in to the GitHub
+account that tunnel uses, and exactly one of that account's VS Code tunnels
+connected. VS Code's control server says which version of its protocol it
+speaks, and a run goes on only with the version this helper was written for.
+
+`update` invokes
 [`package-json-npm-updater.ts`](helpers/package-json-npm-updater.ts), which
 resolves every dependency to its newest allowed release, rewrites both
 `package.json` and `package-lock.json`, and reports what moved. A range keeps
@@ -71,7 +106,7 @@ anywhere, since npm runs a script from this directory and a bare
 `node helpers/...` path resolves only from here.
 
 **`tsc` takes no arguments on purpose.** Given no input files it reads
-[`tsconfig.json`](tsconfig.json), which is where `noEmit`, `strict` and
+[`tsconfig.json`](tsconfig.json), which is where `noEmit` and
 `erasableSyntaxOnly` live. `--noEmit` was on this line once and was removed as
 redundant. Note the trap that replaces it: **name a file on this command line
 and TypeScript ignores `tsconfig.json` entirely**, silently dropping every
@@ -235,4 +270,5 @@ a package copied into the repository and not installed. Now npm installs it, and
 
 The development dependencies never ship and never run against a collection:
 `typescript` and `@types/node` type check source that Node already understands,
-and `prettier` and `cspell` check formatting and spelling.
+`prettier` and `cspell` check formatting and spelling, and `@msgpack/msgpack`
+reads and writes messages of VS Code's control server for `test:tunnels-macos`.

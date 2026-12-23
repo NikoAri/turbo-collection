@@ -27,7 +27,7 @@ export type TcConfig = {
 
 // A character a TC Copy's name cannot hold: a control character, or one that an
 // operating system refuses in a filename (R-MFILE-19).
-export const CharacterNotInTcCopyName = /[\p{Cc}<>:"\/\\|?*]/u;
+export const CharacterNotInTcCopyName = /[\p{Cc}<>:"/\\|?*]/u;
 
 // A version 4 UUID in its text form, in lower case, as a collectionId is
 // (R-MFILE-18).

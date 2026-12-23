@@ -149,7 +149,7 @@ export function getRequestedVersion(
     }
 
     // Last Version in Array
-    const lastVersion = npmViewVersions[npmViewVersions.length - 1];
+    const lastVersion = npmViewVersions.at(-1);
 
     return EnsureObj(lastVersion, "npm view's last version");
   } catch (e) {

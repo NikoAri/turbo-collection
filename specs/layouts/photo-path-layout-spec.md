@@ -144,19 +144,20 @@ two digits, zero-padded, as proleptic Gregorian years and months, following ISO
 **R-PHOTO-5.** Turbo-Collection MUST place every content file of one item in one
 directory, under one governing timestamp.
 
-**R-PHOTO-11.** Where a TC Copy being imported into already holds, in its
+**R-PHOTO-11.** Where a TC Copy that an item is brought to already has, in its
 Collection, a content file of differing content at a path where R-PHOTO-3 would
-store a content file of an item (`import-spec.md` R-SRC-23), Turbo-Collection
-MUST store that item in a subdirectory of whichever directory R-PHOTO-3 names
-for it. That subdirectory MUST be named by that arriving file's supplied path's
-last directories, as few of them as differ from as many last directories of that
-held file's supplied path (`meta-file-spec.md` R-MFILE-10), comparing names as
-`turbo-collection-spec.md` R-TGT-14 compares paths. Where that subdirectory
-holds such a file in turn, Turbo-Collection MUST compare with that file in this
-way, and MUST take whichever subdirectory of R-PHOTO-3's directory that
-comparison gives. Where a comparison finds no directory that differs,
-Turbo-Collection MUST store that item where that comparison began, and
-`import-spec.md` R-SRC-23 applies there.
+store a content file of that item (`turbo-collection-spec.md` R-TGT-16),
+Turbo-Collection MUST store that item in a subdirectory of whichever directory
+R-PHOTO-3 names for it. That subdirectory MUST be named by that arriving file's
+supplied path's last directories, as few of them as differ from as many last
+directories of that held file's supplied path (`meta-file-spec.md` R-MFILE-10),
+comparing names as `turbo-collection-spec.md` R-TGT-14 compares paths. Where
+that subdirectory holds such a file in turn, Turbo-Collection MUST compare with
+that file in this way, and MUST take whichever subdirectory of R-PHOTO-3's
+directory that comparison gives. Where a comparison finds no directory that
+differs, Turbo-Collection MUST store that item in whichever directory that
+comparison began in, under a filename that `turbo-collection-spec.md` R-TGT-16
+gives.
 
 > **Example.** `2019/2019-07/IMG_0101.JPG` holds a photo supplied as
 > `trip/camera/IMG_0101.JPG`. A different photo supplied as
@@ -166,8 +167,8 @@ Turbo-Collection MUST store that item where that comparison began, and
 > `card-b/DCIM/IMG_0101.JPG` would be stored at
 > `2019/2019-07/card-b/DCIM/IMG_0101.JPG`, since `DCIM` does not differ. A
 > different photo supplied as `trip/camera/IMG_0101.JPG`, as that held photo
-> was, finds no directory that differs, and is left out (`import-spec.md`
-> R-SRC-23).
+> was, finds no directory that differs, and is stored at
+> `2019/2019-07/IMG_0101-2.JPG`.
 
 ## 4. Governing timestamp
 
@@ -200,7 +201,8 @@ date, and MUST place that item under its governing timestamp regardless.
 
 **R-PHOTO-9.** This Layout MUST NOT alter a collection filename. A collection
 filename is governed by `R-NAME-*` requirements in
-[`verify-spec.md`](../verify-spec.md).
+[`verify-spec.md`](../verify-spec.md), and by `turbo-collection-spec.md`
+R-TGT-16 where its path has differing content.
 
 ## 6. Recording this Layout
 
