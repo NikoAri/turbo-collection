@@ -86,7 +86,7 @@ function temporaryDirectoryAsTyped(): string {
     : os.tmpdir();
 }
 
-async function runTurboCollection(): Promise<void> {
+function runTurboCollection(): void {
   logger.log("Turbo-Collection");
 }
 
@@ -288,7 +288,7 @@ async function runCommand(tcCliArgs: TcCliArgs, runId: string): Promise<void> {
     return;
   }
 
-  await runTurboCollection();
+  runTurboCollection();
 }
 
 async function main(args: readonly string[]): Promise<void> {

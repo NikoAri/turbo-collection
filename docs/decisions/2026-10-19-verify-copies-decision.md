@@ -33,7 +33,9 @@ no checksum.
   Copy, and TC Copies are peers. A file missing from either TC Copy is on fewer
   TC Copies than it should be.
 - **TC Copies that differ, reported without failing the run.** After a backup, a
-  difference is the failure the check is there to find.
+  file one TC Copy lacks is the failure the check is there to find. Two files of
+  different content at one path are no such difference once each TC Copy holds
+  both ([the import-conflict decision](2026-12-23-import-conflict-decision.md)).
 - **A bare verify that reads every byte.** At hours per terabyte, nobody would
   run it after each backup.
 - **Comparing two drives byte for byte.** Each TC Copy against its own

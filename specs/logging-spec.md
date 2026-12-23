@@ -198,3 +198,22 @@ timestamp was read from, such as `filename`.
 > {"date":"2026-10-26T09:12:40Z","event":"floored","verbose":true,"path":"D:\\camera\\notes.txt"}
 > {"date":"2026-10-26T09:12:40Z","event":"uncertain-date","verbose":true,"path":"D:\\camera\\DSC_0042.JPG","governingTimestamp":"2018-05-20T08:00:00","readFrom":"capture time with no offset"}
 > ```
+
+**R-LOG-20.** For each file an Import stores under a numbered filename
+(`import-spec.md` R-SRC-23), Turbo-Collection MUST record a `kept-both` entry
+holding `from`, where that file is read from, `to`, where it is written, and
+`heldAt`, which path holds other content. For each path a backup reports under
+`backup-spec.md` R-BACKUP-4, Turbo-Collection MUST record a `kept-both` entry
+holding `path`, that path, and `stored`, a list with an item for each file
+stored, holding `from`, name of whichever TC Copy that file came from, `into`,
+name of whichever TC Copy it was stored in, and `to`, its path there. A Dry-Run
+MUST record these entries for what a real Run would do.
+
+> **Example.** An import of an edited `notes.pdf`, and a backup of TC Copies
+> `main` and `home` that hold different files at one path, record lines such as
+> these, an import's first:
+>
+> ```text
+> {"date":"2026-12-23T21:40:12Z","event":"kept-both","from":"D:\\docs\\notes.pdf","to":"E:\\Photos\\local-folder\\docs\\notes-2.pdf","heldAt":"E:\\Photos\\local-folder\\docs\\notes.pdf"}
+> {"date":"2026-12-23T21:53:03Z","event":"kept-both","path":"local-folder/laptop/notes.pdf","stored":[{"from":"home","into":"main","to":"local-folder/laptop/notes-2.pdf"},{"from":"main","into":"home","to":"local-folder/laptop/notes-2.pdf"}]}
+> ```

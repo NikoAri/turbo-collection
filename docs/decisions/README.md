@@ -101,15 +101,13 @@ groupings by area once there is more than one area to group.
 | 2026-10-03 | [A normative document carries no change ledger](2026-10-03-change-ledger-decision.md)                                                                                 | Accepted |
 | 2026-10-03 | [A requirement is a paragraph led by its ID, not a table row](2026-10-03-requirement-paragraphs-decision.md)                                                          | Accepted |
 | 2026-10-04 | [Prose names a set and does not count it](2026-10-04-no-hardcoded-counts-decision.md)                                                                                 | Accepted |
-| 2026-10-04 | [An error file keeps import errors and mirror errors in separate lists](2026-10-04-error-object-decision.md)                                                          | Accepted |
 | 2026-10-04 | [A vendor's tool may perform an import, and is never needed to read what is stored](2026-10-04-vendor-tool-decision.md)                                               | Accepted |
 | 2026-10-05 | [Specifications carry precision, `docs/` carries explanation](2026-10-05-docs-and-specs-separation-decision.md)                                                       | Accepted |
 | 2026-10-05 | [Traceability and durability are standards of their own, beside the core specification](2026-10-05-requirement-family-decision.md)                                    | Accepted |
 | 2026-10-06 | [Every file a TC Copy preserves is a content file, with no derivative and no original](2026-10-06-content-file-decision.md)                                           | Accepted |
 | 2026-10-06 | [An importer makes a best effort, and the core guarantees nothing about what an import source delivers](2026-10-06-importer-best-effort-decision.md)                  | Accepted |
 | 2026-10-06 | [A file read from a directory is one item, and nothing pairs files by name](2026-10-06-one-file-one-item-decision.md)                                                 | Accepted |
-| 2026-10-06 | [A local folder is stored under its own name, and a clash is reported, not prevented](2026-10-06-local-folder-path-decision.md)                                       | Accepted |
-| 2026-10-06 | [An import never overwrites: a differing file stays out, and the rest comes in](2026-10-06-import-conflict-decision.md)                                               | Accepted |
+| 2026-10-06 | [A local folder is stored under its own name, and a clash keeps both files](2026-10-06-local-folder-path-decision.md)                                                 | Accepted |
 | 2026-10-06 | [A run exits 0 only when it was fully successful, and the exit status says nothing more](2026-10-06-exit-status-decision.md)                                          | Accepted |
 | 2026-10-06 | [Turbo-Collection writes no `README.md` into a TC Copy](2026-10-06-no-copy-readme-decision.md)                                                                        | Accepted |
 | 2026-10-08 | [A version report names every specification the code conforms to](2026-10-08-version-report-decision.md)                                                              | Accepted |
@@ -134,3 +132,5 @@ groupings by area once there is more than one area to group.
 | 2026-11-14 | [A TC Directory left off a command line is found by searching up from a run's working directory, or is that directory](2026-11-14-working-directory-decision.md)      | Accepted |
 | 2026-11-21 | [Init or an import creates the first TC Copy; backup creates every later TC Copy](2026-11-21-copy-creation-decision.md)                                               | Accepted |
 | 2026-11-22 | [An import source's specification is an importer specification, named for its kind](2026-11-22-importer-specification-decision.md)                                    | Accepted |
+| 2026-12-23 | [Different content at one path is a different file, and both are kept](2026-12-23-import-conflict-decision.md)                                                        | Accepted |
+| 2026-12-23 | [An error file keeps import errors and mirror errors in separate lists](2026-12-23-error-object-decision.md)                                                          | Accepted |

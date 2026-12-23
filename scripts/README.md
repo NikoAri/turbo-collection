@@ -81,16 +81,17 @@ Run these from this directory.
 
 | Command                        | What it does                                               |
 | ------------------------------ | ---------------------------------------------------------- |
+| `npm run check`                | `lint` and `test`, at once.                                |
 | `npm run lint`                 | Types, formatting, and spelling. Reformats in place.       |
 | `npm run test`                 | Run the test suite.                                        |
-| `npm run test:windows-and-wsl` | Run the test suite under Windows, then under Linux in WSL. |
+| `npm run test:windows-and-wsl` | Run the test suite under Windows and Linux in WSL at once. |
 | `node turbo-collection.ts`     | Run the entry point.                                       |
 
-`lint` is three steps, each runnable alone: `lint:typecheck` (`tsc`),
-`lint:format` (`prettier --write`), and `lint:spell` (`cspell`). It **rewrites
-files rather than complaining about them**: formatting is not a judgment call
-worth reporting, while types and spelling only report, because neither can be
-fixed without deciding what you meant.
+`lint` is three steps, run at once and each runnable alone: `lint:typecheck`
+(`tsc`), `lint:format` (`prettier --write`), and `lint:spell` (`cspell`). It
+**rewrites files rather than complaining about them**: formatting is not a
+judgment call worth reporting, while types and spelling only report, because
+neither can be fixed without deciding what you meant.
 
 Two scopes are worth knowing. Prettier and cspell both cover **this directory
 only**, so the normative documents are never reformatted. The whole repository
@@ -149,7 +150,7 @@ and write a TC Copy (`parallel-safety-spec.md` R-PARALLEL-4).
 | [`versions.ts`](versions.ts)                           | The versions that a run's log records and the version report states.                                |
 | [`tcignore.ts`](tcignore.ts)                           | Reads an ignore file, and says whether it ignores a path.                                           |
 | [`templates/`](templates/)                             | The starter ignore file that init writes into a TC Copy.                                            |
-| [`helpers/`](helpers/)                                 | The script behind `npm run update`, `NamedMutex`, `TcError`, dates and run IDs.                     |
+| [`helpers/`](helpers/)                                 | What runs package.json scripts at once, or updates it, `NamedMutex`, `TcError`, dates and run IDs.  |
 | [`sample-usage/`](sample-usage/)                       | Code run by hand to show a helper in use. Nothing imports it, and no test runs it.                  |
 | [`test/`](test/)                                       | Tests, each named for the requirement it exercises.                                                 |
 | [`package.json.md`](package.json.md)                   | Why the manifest and the lint commands look as they do.                                             |

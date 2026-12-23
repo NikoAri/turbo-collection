@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
-import type { Buffer } from "node:buffer";
+import { Buffer } from "node:buffer";
 import {
   chmodSync,
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -18,6 +19,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { mock, test, type TestContext } from "node:test";
+import { fileURLToPath, URL } from "node:url";
 
 import { backUp } from "../backup.ts";
 import { importIntoTcCopy } from "../import.ts";
@@ -29,6 +31,11 @@ import { readManifest } from "../meta-files.ts";
 // collects it.
 mock.method(logger, "log", () => {});
 mock.method(logger, "error", () => {});
+
+// `samples/import-samples/moon-photos/`, whose photos samples/README.md lists.
+const MoonPhotos = fileURLToPath(
+  new URL("../../samples/import-samples/moon-photos/", import.meta.url),
+);
 
 // Entries `logger` is given during test `t`, in order.
 function collectEntries(t: TestContext): LogEntry[] {
@@ -384,28 +391,181 @@ test("R-BACKUP-15: a backup of TC Copies whose ignore files hold other patterns 
   await backUpTcCopies(main, home);
 });
 
-test("R-BACKUP-4, R-INT-7: a file whose two TC Copies differ is copied over neither, is reported, and every other file is still copied", async (t) => {
+test("R-BACKUP-4, R-TGT-16, R-BACKUP-7, R-LOG-20: files of differing content at one path are each kept in both TC Copies, reported once, and the next backup copies and reports nothing", async (t) => {
   const temporary = temporaryDirectory(t);
   const { main, home } = await makeTwoTcCopies(temporary);
   await importFolder(temporary, main, "laptop", { "a.txt": "main's" });
   await importFolder(temporary, home, "laptop", { "a.txt": "home's" });
   await importFolder(temporary, main, "phone", { "b.txt": "b" });
   const entries = collectEntries(t);
+  const said = () =>
+    entries
+      .filter((entry) => entry.event === "kept-both")
+      .map((entry) => [entry.outcome, entry.verbose, String(entry)]);
 
-  await assert.rejects(backUpTcCopies(main, home), /found 1 problem/);
+  const recorded = () =>
+    entries
+      .filter((entry) => entry.event === "kept-both")
+      .map((entry) => [entry.path, entry.stored]);
+  const both = [
+    "local-folder/laptop/a.txt",
+    [
+      { from: "home", into: "main", to: "local-folder/laptop/a-2.txt" },
+      { from: "main", into: "home", to: "local-folder/laptop/a-2.txt" },
+    ],
+  ];
 
-  assert.equal(readFileSync(stored(main, "laptop", "a.txt"), "utf8"), "main's");
-  assert.equal(readFileSync(stored(home, "laptop", "a.txt"), "utf8"), "home's");
+  await backUpTcCopies(main, home, { dryRun: true });
+  assert.match(String(said()[0]![2]), /Both would be kept/);
+  assert.deepEqual(recorded(), [both]);
+  assert.equal(existsSync(stored(home, "laptop", "a-2.txt")), false);
+  entries.length = 0;
+
+  await backUpTcCopies(main, home);
+
+  const contentOf = (tcDirectory: string, name: string) =>
+    readFileSync(stored(tcDirectory, "laptop", name), "utf8");
+  assert.equal(contentOf(main, "a.txt"), "main's");
+  assert.equal(contentOf(main, "a-2.txt"), "home's");
+  assert.equal(contentOf(home, "a.txt"), "home's");
+  assert.equal(contentOf(home, "a-2.txt"), "main's");
   assert.equal(readFileSync(stored(home, "phone", "b.txt"), "utf8"), "b");
-  assert.ok(
-    entries.some(
-      (entry) =>
-        entry.outcome === "failure" &&
-        /laptop\/a\.txt" differs between TC Copy "main" .* and TC Copy "home"/.test(
-          String(entry.message),
-        ),
-    ),
+  assert.deepEqual(recorded(), [both]);
+  assert.deepEqual(said(), [
+    [
+      undefined,
+      undefined,
+      '"local-folder/laptop/a.txt" is a different file in "main" and in "home". Both are kept: the one from "home" goes to "local-folder/laptop/a-2.txt" in "main", and the one from "main" goes to "local-folder/laptop/a-2.txt" in "home".',
+    ],
+  ]);
+  entries.length = 0;
+
+  await backUpTcCopies(main, home);
+  assert.deepEqual(said(), []);
+  assert.deepEqual(
+    entries
+      .filter((entry) => entry.event === "mirror")
+      .map((entry) => entry.files),
+    [0, 0],
   );
+});
+
+test("R-TGT-15, R-SRC-8: a file a backup kept under a number is held already by a later import of its folder", async (t) => {
+  const temporary = temporaryDirectory(t);
+  const { main, home } = await makeTwoTcCopies(temporary);
+  await importFolder(temporary, main, "laptop", { "a.txt": "main's" });
+  await importFolder(temporary, home, "laptop", { "a.txt": "home's" });
+  await backUpTcCopies(main, home);
+
+  await importFolder(temporary, main, "laptop", { "a.txt": "home's" });
+  await importFolder(temporary, home, "laptop", { "a.txt": "main's" });
+
+  for (const tcDirectory of [main, home]) {
+    assert.deepEqual(readdirSync(stored(tcDirectory, "laptop")).sort(), [
+      ".turbo-collection",
+      "a-2.txt",
+      "a.txt",
+    ]);
+  }
+});
+
+test("R-PHOTO-11, R-BACKUP-13, R-REC-6, R-MFILE-13: a photo a backup stores in a subdirectory is listed there as an import would list it, its receipt files reach both TC Copies, and one that fails is recorded beside the photo it was copied from", async (t) => {
+  const temporary = temporaryDirectory(t);
+  const { main, home } = await makeTwoTcCopies(temporary);
+  const importPhoto = async (
+    tcDirectory: string,
+    from: string,
+    name: string,
+  ): Promise<void> => {
+    folderCount++;
+    const folder = path.join(temporary, `folders-${folderCount}`, "trip");
+    mkdirSync(path.join(folder, from), { recursive: true });
+    copyFileSync(
+      path.join(MoonPhotos, "phone", name),
+      path.join(folder, from, "IMG_0101.JPG"),
+    );
+    await importIntoTcCopy(
+      { importDirectory: folder, tcDirectory, dryRun: false },
+      nextRunId(),
+    );
+  };
+  const month = "2019/2019-07";
+  await importPhoto(main, "camera", "IMG_0101.JPG");
+  await importPhoto(home, "phone", "IMG_0102.JPG");
+  // Silent corruption in `home`: the same length, other bytes
+  const inHome = path.join(home, month, "IMG_0101.JPG");
+  const intact = readFileSync(inHome);
+  const damaged = Buffer.from(intact);
+  damaged[damaged.length - 1]! ^= 0xff;
+  writeFileSync(inHome, damaged);
+
+  const entries = collectEntries(t);
+  await assert.rejects(backUpTcCopies(main, home), /found 1 problem/);
+  // Only what was stored is reported as kept
+  assert.deepEqual(
+    entries
+      .filter((entry) => entry.event === "kept-both")
+      .map((entry) => entry.stored),
+    [[{ from: "main", into: "home", to: `${month}/camera/IMG_0101.JPG` }]],
+  );
+
+  const camera = path.join(home, month, "camera");
+  assert.deepEqual(
+    readFileSync(path.join(camera, "IMG_0101.JPG")),
+    readFileSync(path.join(main, month, "IMG_0101.JPG")),
+  );
+  const listed = manifestOf(path.join(main, month));
+  assert.deepEqual(manifestOf(camera), listed);
+  const [arrival, ...others] = receiptsOf(camera);
+  assert.match(arrival!, /-home\.arrival\.json$/);
+  assert.deepEqual(others, []);
+  assert.deepEqual(receiptsOf(path.join(main, month, "camera")), [arrival]);
+  for (const tcDirectory of [main, home]) {
+    assert.equal(
+      receiptsOf(path.join(tcDirectory, month)).filter((name) =>
+        name.endsWith("-main.error.json"),
+      ).length,
+      1,
+    );
+  }
+
+  writeFileSync(inHome, intact);
+  await backUpTcCopies(main, home);
+  assert.deepEqual(
+    readFileSync(path.join(main, month, "phone/IMG_0101.JPG")),
+    intact,
+  );
+});
+
+test("R-BACKUP-4, R-TGT-15: three TC Copies, backed up two at a time, all end holding every file, each once", async (t) => {
+  const temporary = temporaryDirectory(t);
+  const { main, home } = await makeTwoTcCopies(temporary);
+  const offSite = path.join(temporary, "off-site");
+  await backUpTcCopies(main, offSite, { tcCopyName: "off-site" });
+  for (const tcDirectory of [main, home, offSite]) {
+    await importFolder(temporary, tcDirectory, "laptop", {
+      "a.txt": `from ${path.basename(tcDirectory)}`,
+    });
+  }
+
+  await backUpTcCopies(main, home);
+  await backUpTcCopies(main, offSite);
+  await backUpTcCopies(main, home);
+
+  for (const tcDirectory of [main, home, offSite]) {
+    const files = readdirSync(stored(tcDirectory, "laptop"))
+      .filter((name) => name.endsWith(".txt"))
+      .sort();
+    assert.deepEqual(files, ["a-2.txt", "a-3.txt", "a.txt"]);
+    assert.deepEqual(
+      files
+        .map((name) =>
+          readFileSync(stored(tcDirectory, "laptop", name), "utf8"),
+        )
+        .sort(),
+      ["from home", "from main", "from off-site"],
+    );
+  }
 });
 
 test("R-BACKUP-9, R-BACKUP-12: a file no manifest lists is copied nowhere and reported, and one an interrupted backup left is written over in silence", async (t) => {
@@ -508,7 +668,7 @@ test("R-BACKUP-10: a dry run of a backup makes no TC Copy, copies nothing, and r
   );
 });
 
-test("R-BACKUP-14: a directory whose manifests name another import source has nothing copied into it, and the backup fails once it has mirrored the rest", async (t) => {
+test("R-BACKUP-14, R-MFILE-16: a directory whose manifests name another import source has nothing copied into it and gets no error file, and the backup fails once it has mirrored the rest", async (t) => {
   const temporary = temporaryDirectory(t);
   const { main, home } = await makeTwoTcCopies(temporary);
   await importFolder(temporary, main, "laptop", { "a.txt": "a" });
@@ -527,6 +687,14 @@ test("R-BACKUP-14: a directory whose manifests name another import source has no
 
   assert.equal(existsSync(stored(home, "laptop", "a.txt")), false);
   assert.equal(existsSync(stored(main, "laptop", "b.txt")), false);
+  for (const tcDirectory of [main, home]) {
+    assert.deepEqual(
+      receiptsOf(stored(tcDirectory, "laptop")).filter((name) =>
+        name.endsWith(".error.json"),
+      ),
+      [],
+    );
+  }
   assert.equal(readFileSync(stored(home, "phone", "c.txt"), "utf8"), "c");
 });
 

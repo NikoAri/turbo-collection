@@ -96,15 +96,15 @@ split such an item silently.
 
 **R-SRC-10.** An item's Collection path MUST be a pure function of that item's
 own bytes, whatever metadata its import source supplies with it, and that import
-source, under whichever layout governs that item (R-SRC-15, R-SRC-20). A
-layout's specification MAY depart from this only where a TC Copy being imported
-into already holds a content file of differing content at that item's path, as
-photo-path layout does (`photo-path-layout-spec.md` R-PHOTO-11).
+source, under whichever layout governs that item (R-SRC-15, R-SRC-20). That path
+departs from this only where a TC Copy being imported into already has differing
+content there, as `turbo-collection-spec.md` R-TGT-16 states.
 
-> **Example.** No `-2` suffix to disambiguate import order, and no directory
-> named for a label a person adds after import. A subdirectory that photo-path
-> layout gives a photo whose name is already held is named from that photo's own
-> supplied path, never by a count.
+> **Example.** No directory is named for a label a person adds after import. A
+> subdirectory that photo-path layout gives a photo whose name is already held
+> is named from that photo's own supplied path (`photo-path-layout-spec.md`
+> R-PHOTO-11). An edited document gains `-2` only because its own path has its
+> first version.
 
 **R-SRC-28.** **One order on every computer.** Within one Import,
 Turbo-Collection MUST take items in ascending order of their supplied paths,
@@ -211,16 +211,17 @@ an Import on account of such an entry.
 **R-SRC-23.** **Import never overwrites.** Where an Import would store a file at
 a path at which a TC Copy being imported into already holds a Content File in
 its Collection (R-TGT-13) with differing content, Turbo-Collection MUST NOT
-overwrite that Content File (R-SRC-12), MUST leave that arriving file out of
-that Collection, and MUST report every such file. Turbo-Collection MUST still
-import every other file of that Import. A Run in which an Import reports such a
-file MUST exit with a non-zero status.
+overwrite that Content File (R-SRC-12), and MUST take that arriving file into
+that Collection as a separate Content File, as `turbo-collection-spec.md`
+R-TGT-16 states. Turbo-Collection MUST report every arriving file whose filename
+it adds a number to, and that report MUST NOT by itself cause a non-zero exit
+status.
 
-> **Example.** A folder is imported, a document in it is then edited, and that
-> folder is imported again. Its Collection keeps that document's first version
-> at that path, its edited file is reported and stays out, and every new file in
-> that folder is still taken in. No second name is invented for that edited file
-> (R-SRC-10).
+> **Example.** A folder is imported, `notes.pdf` in it is then edited, and that
+> folder is imported again. Its Collection keeps `notes.pdf` as it was and gains
+> its edited version as `notes-2.pdf`. That Run reports `notes-2.pdf` and
+> exits 0. A third Import of that folder adds nothing
+> (`turbo-collection-spec.md` R-TGT-15).
 
 **R-SRC-24.** **One directory, one provenance.** Where an Import would add a
 file to a directory whose manifest names another Import Source or another Layout

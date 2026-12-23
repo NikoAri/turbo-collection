@@ -103,7 +103,7 @@ test("R-BACKUP-4, R-BACKUP-13: a mirror copies into each TC Copy every content f
       receiptFiles: [],
     },
   ]);
-  assert.deepEqual(plan.differing, []);
+  assert.deepEqual(plan.separated, []);
   assert.deepEqual(plan.mismatched, []);
   assert.deepEqual(plan.a.unlisted, []);
   assert.deepEqual(plan.b.unlisted, []);
@@ -119,14 +119,14 @@ test("R-BACKUP-7: TC Copies in agreement have nothing copied into either", () =>
   const plan = planMirror(contents(), contents());
 
   assert.deepEqual(plan, {
-    a: { directories: [], unlisted: [], heldTwice: [] },
-    b: { directories: [], unlisted: [], heldTwice: [] },
-    differing: [],
+    a: { directories: [], unlisted: [], heldTwice: [], unplaced: [] },
+    b: { directories: [], unlisted: [], heldTwice: [], unplaced: [] },
+    separated: [],
     mismatched: [],
   });
 });
 
-test("R-BACKUP-4: a content file whose manifests state two checksums is copied into neither TC Copy, and is reported, whether both TC Copies hold it or one does", () => {
+test("R-BACKUP-4, R-TGT-16: files of differing content at one path are each stored in the other TC Copy under a number, whether both TC Copies hold theirs or one has lost it", () => {
   const plan = planMirror(
     tcCopy({ d: holding(entry("both.jpg", "1"), entry("one.jpg", "1")) }),
     tcCopy({
@@ -137,16 +137,153 @@ test("R-BACKUP-4: a content file whose manifests state two checksums is copied i
     }),
   );
 
-  assert.deepEqual(plan.differing, [
-    {
-      path: "d/both.jpg",
-      a: entry("both.jpg", "1"),
-      b: entry("both.jpg", "2"),
-    },
-    { path: "d/one.jpg", a: entry("one.jpg", "1"), b: entry("one.jpg", "2") },
+  assert.deepEqual(plan.separated, [
+    { path: "d/both.jpg", intoA: "d/both-2.jpg", intoB: "d/both-2.jpg" },
+    { path: "d/one.jpg", intoA: undefined, intoB: "d/one-2.jpg" },
   ]);
+  assert.deepEqual(plan.a.directories, [
+    {
+      from: "d",
+      to: "d",
+      files: [
+        {
+          from: "both.jpg",
+          entry: { ...entry("both.jpg", "2"), file: "both-2.jpg" },
+        },
+      ],
+      receiptFiles: [],
+    },
+  ]);
+  assert.deepEqual(plan.b.directories, [
+    {
+      from: "d",
+      to: "d",
+      files: [
+        {
+          from: "both.jpg",
+          entry: { ...entry("both.jpg", "1"), file: "both-2.jpg" },
+        },
+        {
+          from: "one.jpg",
+          entry: { ...entry("one.jpg", "1"), file: "one-2.jpg" },
+        },
+      ],
+      receiptFiles: [],
+    },
+  ]);
+});
+
+test("R-TGT-15, R-BACKUP-7: a file each TC Copy holds under another name, or in another directory, is held in both, and nothing is copied or reported", () => {
+  const cat = entry("a.jpg", "cat");
+  const dog = entry("a.jpg", "dog");
+  const plan = planMirror(
+    tcCopy({ d: holding(cat, { ...dog, file: "a-2.jpg" }), e: holding() }),
+    tcCopy({ d: holding(dog), e: holding(cat) }),
+  );
+
   assert.deepEqual(plan.a.directories, []);
   assert.deepEqual(plan.b.directories, []);
+  assert.deepEqual(plan.separated, []);
+});
+
+test("R-TGT-15: files of identical content supplied under two names are two files, and each is copied", () => {
+  const plan = planMirror(
+    tcCopy({ d: holding(entry("a.txt", "same"), entry("b.txt", "same")) }),
+    tcCopy({ d: holding(entry("a.txt", "same")) }),
+  );
+
+  assert.deepEqual(plan.b.directories[0]!.files, [
+    { from: "b.txt", entry: entry("b.txt", "same") },
+  ]);
+});
+
+test("R-TGT-16: a number is given once every other file has its name, so no two files are given one name", () => {
+  const plan = planMirror(
+    // "a-2.jpg" here is a file supplied under that name
+    tcCopy({ d: holding(entry("a.jpg", "1"), entry("a-2.jpg")) }),
+    tcCopy({ d: holding(entry("a.jpg", "2")) }),
+  );
+
+  assert.deepEqual(
+    plan.b.directories[0]!.files.map((file) => file.entry.file),
+    ["a-2.jpg", "a-3.jpg"],
+  );
+  assert.deepEqual(plan.separated, [
+    { path: "d/a.jpg", intoA: "d/a-3.jpg", intoB: "d/a-3.jpg" },
+  ]);
+});
+
+test("R-PHOTO-11, R-TGT-16: under photo-path layout, a photo whose path has other content goes to a subdirectory named from its own directories, and to a number where none differs", () => {
+  const photo = (
+    file: string,
+    suppliedPath: string,
+    checksum: string,
+  ): ManifestEntry => ({ file, size: 1, checksum, suppliedPath });
+  const month = (...entries: ManifestEntry[]) =>
+    directory({
+      files: entries.map((listed) => listed.file),
+      manifest: manifest(entries, { layout: "photo-path-layout" }),
+    });
+  const cat = photo("1.jpg", "trip/camera/1.jpg", "cat");
+  const dog = photo("1.jpg", "trip/phone/1.jpg", "dog");
+  const edited = photo("2.jpg", "trip/phone/2.jpg", "edited");
+  const original = photo("2.jpg", "trip/phone/2.jpg", "original");
+
+  const plan = planMirror(
+    tcCopy({ "2021/2021-03": month(cat, edited) }),
+    tcCopy({ "2021/2021-03": month(dog, original) }),
+  );
+
+  assert.deepEqual(plan.b.directories, [
+    {
+      from: "2021/2021-03",
+      to: "2021/2021-03",
+      files: [{ from: "2.jpg", entry: { ...edited, file: "2-2.jpg" } }],
+      receiptFiles: [],
+    },
+    {
+      from: "2021/2021-03/camera",
+      to: "2021/2021-03/camera",
+      files: [
+        {
+          from: "1.jpg",
+          entry: cat,
+          elsewhere: { from: "2021/2021-03", to: "2021/2021-03" },
+        },
+      ],
+      receiptFiles: [],
+    },
+  ]);
+  assert.deepEqual(plan.separated, [
+    {
+      path: "2021/2021-03/1.jpg",
+      intoA: "2021/2021-03/phone/1.jpg",
+      intoB: "2021/2021-03/camera/1.jpg",
+    },
+    {
+      path: "2021/2021-03/2.jpg",
+      intoA: "2021/2021-03/2-2.jpg",
+      intoB: "2021/2021-03/2-2.jpg",
+    },
+  ]);
+});
+
+test("R-TGT-16: a file whose other place its TC Copy would ignore is not copied, and is reported", () => {
+  const plan = planMirror(
+    tcCopy({ d: holding(entry("a.jpg", "1")) }),
+    tcCopy({ d: directory({ manifest: manifest([entry("a.jpg", "2")]) }) }),
+    (path) => path.endsWith("-2.jpg"),
+  );
+
+  assert.deepEqual(plan.b.directories, []);
+  assert.deepEqual(plan.separated, []);
+  assert.deepEqual(plan.b.unplaced, [
+    {
+      from: "d/a.jpg",
+      to: "d/a-2.jpg",
+      reason: "a pattern in .tcignore ignores that path",
+    },
+  ]);
 });
 
 test("R-BACKUP-4: a file a TC Copy has lost, while its manifest lists it with the checksum the other TC Copy's manifest states, is copied back, and one both have lost is not", () => {
@@ -349,7 +486,7 @@ test("R-TGT-14: a mirror takes names that differ only in letter case or normaliz
   ]);
   assert.deepEqual(plan.a.directories, []);
   assert.deepEqual(plan.b.unlisted, []);
-  assert.deepEqual(plan.differing, []);
+  assert.deepEqual(plan.separated, []);
 });
 
 test("R-TGT-14, R-BACKUP-12: a path a TC Copy holds in two spellings is reported, nothing is copied at it either way, and a file in it that no manifest lists is reported", () => {

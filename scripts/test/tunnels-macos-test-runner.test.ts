@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 
 import {
+  listWorkingTree,
   macScript,
   macTunnelIdOf,
   parseCliArgs,
@@ -14,9 +19,22 @@ const macTunnel = {
   labels: ["my-mac", "vscode-server-launcher"],
 };
 
+const offTunnel = {
+  tunnelId: "quiet-owl-a1b2c3d.usw2",
+  hostConnections: 0,
+  labels: ["old-mac", "vscode-server-launcher"],
+};
+
 test("a single VS Code tunnel with a host connected is the Mac's", () => {
   assert.equal(
     macTunnelIdOf({ tunnels: [macTunnel] }),
+    "brave-fox-x1y2z3w.usw2",
+  );
+});
+
+test("a VS Code tunnel with no host connected is passed over", () => {
+  assert.equal(
+    macTunnelIdOf({ tunnels: [offTunnel, macTunnel] }),
     "brave-fox-x1y2z3w.usw2",
   );
 });
@@ -26,18 +44,21 @@ test("no VS Code tunnel is an error", () => {
   assert.throws(() => macTunnelIdOf({}), /lists no tunnel/);
 });
 
-test("more than one VS Code tunnel is an error naming each", () => {
-  const windowsTunnel = { ...macTunnel, tunnelId: "quiet-owl-a1b2c3d.usw2" };
+test("more than one VS Code tunnel with a host connected is an error naming each", () => {
+  const secondTunnel = { ...macTunnel, tunnelId: "calm-elk-d4e5f6g.usw2" };
   assert.throws(
-    () => macTunnelIdOf({ tunnels: [macTunnel, windowsTunnel] }),
-    /more than one tunnel.*brave-fox-x1y2z3w\.usw2.*quiet-owl-a1b2c3d\.usw2/,
+    () => macTunnelIdOf({ tunnels: [macTunnel, offTunnel, secondTunnel] }),
+    /More than one VS Code tunnel.*only one: brave-fox-x1y2z3w\.usw2 \([^)]*\); calm-elk-d4e5f6g\.usw2 \([^)]*\)$/,
   );
 });
 
-test("a VS Code tunnel with no host connected is an error", () => {
+test("no VS Code tunnel with a host connected is an error naming each", () => {
   assert.throws(
-    () => macTunnelIdOf({ tunnels: [{ ...macTunnel, hostConnections: 0 }] }),
-    /not running/,
+    () =>
+      macTunnelIdOf({
+        tunnels: [offTunnel, { ...macTunnel, hostConnections: 0 }],
+      }),
+    /not running.*quiet-owl-a1b2c3d\.usw2 \(old-mac.*brave-fox-x1y2z3w\.usw2 \(my-mac/,
   );
 });
 
@@ -71,6 +92,26 @@ test("a first message other than version is an error", () => {
     () => vsCodeVersionOf({ method: "stream_data", params: {} }),
     /protocol version undefined/,
   );
+});
+
+test("a working tree's list holds tracked and untracked files, and no ignored or deleted one", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "tc-working-tree-"));
+  t.after(() => rm(root, { recursive: true }));
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: root });
+  git("init", "--quiet");
+  await writeFile(join(root, ".gitignore"), "ignored.txt\n");
+  await writeFile(join(root, "tracked.txt"), "");
+  await writeFile(join(root, "deleted.txt"), "");
+  git("add", ".gitignore", "tracked.txt", "deleted.txt");
+  await rm(join(root, "deleted.txt"));
+  await writeFile(join(root, "untracked é.txt"), "");
+  await writeFile(join(root, "ignored.txt"), "");
+
+  assert.deepEqual(listWorkingTree(root).sort(), [
+    ".gitignore",
+    "tracked.txt",
+    "untracked é.txt",
+  ]);
 });
 
 test("the Mac's script makes its run's folder before removing all but the newest 20, then tests", () => {

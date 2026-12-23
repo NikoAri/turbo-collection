@@ -184,9 +184,9 @@ non-zero status otherwise (R-CLI-1). This specification distinguishes no failure
 by exit status: a non-zero status says only that a Run was not fully successful,
 and its report and log say what happened (R-LOG-4).
 
-> **Example.** An Import that leaves one differing file out and takes in every
-> other file exits non-zero (R-SRC-23), as does a verify that finds one extra
-> file (R-INT-8). A verify run while an off-site TC Copy is away exits 0
+> **Example.** An Import that leaves out one file it cannot read and takes in
+> every other file exits non-zero (R-SRC-26), as does a verify that finds one
+> extra file (R-INT-8). A verify run while an off-site TC Copy is away exits 0
 > (R-VERIFY-1), and so does an Import that places a file under supplied-path
 > layout, its floor, and reports it (R-SRC-20): each did everything it was asked
 > to do and found nothing wrong.
@@ -227,14 +227,14 @@ contract keeps that mechanism a binding, which `turbo-collection-spec.md`
 Section 12 records, while storage layout (`turbo-collection-spec.md` Section 6)
 covers _what_ a TC Copy is.
 
-| Aspect        | Contract                                                                                                                                                                                                                                                                                                                                     |
-| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Operation     | `mirror(tcCopyA, tcCopyB, excludes, options) -> MirrorResult`                                                                                                                                                                                                                                                                                |
-| Precondition  | Both TC Copies readable; whichever TC Copy is being written is writable                                                                                                                                                                                                                                                                      |
-| Postcondition | Each TC Copy holds every content file either TC Copy holds (R-BACKUP-4); only absent files were transferred (R-BACKUP-7); each arrival is recorded in a receipt file and both TC Copies' receipt files are brought to their union (R-REC-6)                                                                                                  |
-| Result        | Files transferred, bytes transferred, content files present in both TC Copies with differing content (R-BACKUP-4), arrivals recorded, per-file errors                                                                                                                                                                                        |
-| MUST NOT      | Modify a content file already present in a TC Copy (R-BACKUP-5); delete in a TC Copy (R-BACKUP-6); overwrite a differing content file (R-BACKUP-4); record an arrival before its content is completely written (R-REC-5); delete or alter a receipt file (R-REC-7); leave a partial file that a later run mistakes for complete (R-BACKUP-9) |
-| Errors        | A TC Copy unreadable; a TC Copy unwritable; transfer failure                                                                                                                                                                                                                                                                                 |
+| Aspect        | Contract                                                                                                                                                                                                                                                                                                                                   |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Operation     | `mirror(tcCopyA, tcCopyB, excludes, options) -> MirrorResult`                                                                                                                                                                                                                                                                              |
+| Precondition  | Both TC Copies readable; whichever TC Copy is being written is writable                                                                                                                                                                                                                                                                    |
+| Postcondition | Each TC Copy holds every content file either TC Copy holds (R-BACKUP-4); only absent files were transferred (R-BACKUP-7); each arrival is recorded in a receipt file and both TC Copies' receipt files are brought to their union (R-REC-6)                                                                                                |
+| Result        | Files transferred, bytes transferred, paths at which both TC Copies had differing content (R-BACKUP-4), arrivals recorded, per-file errors                                                                                                                                                                                                 |
+| MUST NOT      | Modify a content file already present in a TC Copy (R-BACKUP-5); delete in a TC Copy (R-BACKUP-6); overwrite a differing content file (R-TGT-16); record an arrival before its content is completely written (R-REC-5); delete or alter a receipt file (R-REC-7); leave a partial file that a later run mistakes for complete (R-BACKUP-9) |
+| Errors        | A TC Copy unreadable; a TC Copy unwritable; transfer failure                                                                                                                                                                                                                                                                               |
 
 ### Integrity
 

@@ -246,12 +246,12 @@ ordinary file manager or file-copy tool MUST be sufficient to browse it and
 recover its contents.
 
 **R-COL-4.** Every TC Copy MUST be a plain tree, laid out under identical
-layouts, so that a Content file's path is derived identically in every TC Copy.
-A TC Copy MAY lack a Content file that another TC Copy holds: a file imported
-into one TC Copy and not yet mirrored, or a file a person removed from one TC
-Copy. Turbo-Collection resolves such a difference only by adding that file where
-it is absent (R-BACKUP-4), never by deleting it where it is present
-(R-BACKUP-6).
+layouts, so that a Content file's path is derived identically in every TC Copy,
+except where R-TGT-16 stores a file whose path has other content. A TC Copy MAY
+lack a Content file that another TC Copy holds: a file imported into one TC Copy
+and not yet mirrored, or a file a person removed from one TC Copy.
+Turbo-Collection resolves such a difference only by adding that file where it is
+absent (R-BACKUP-4), never by deleting it where it is present (R-BACKUP-6).
 
 > **Example.** A photo deleted by hand from one TC Copy is still in every other,
 > and whichever backup runs next copies it back.
@@ -307,8 +307,31 @@ path that TC Copy already holds, keeping that path's letter case and
 normalization.
 
 > **Example.** A TC Copy holds `Photos/IMG_1.jpg`. An Import bringing
-> `photos/img_1.jpg` compares content with `Photos/IMG_1.jpg` (`import-spec.md`
-> R-SRC-23), and makes nothing called `photos`.
+> `photos/img_1.jpg` compares content with `Photos/IMG_1.jpg` (R-TGT-15), and
+> makes nothing called `photos`.
+
+**R-TGT-15.** **A file held already.** Where an Import or a Backup brings an
+arriving Content File to a TC Copy, that TC Copy holds that arriving file
+already where its Collection has a file of identical content at that arriving
+file's path, or has, at any path, a file whose manifest entry states that
+arriving file's checksum and Supplied Path (`meta-file-spec.md` R-MFILE-10).
+Turbo-Collection MUST NOT store that arriving file again.
+
+**R-TGT-16.** **Different content is a different file.** Where a TC Copy's
+Collection has a file of differing content at an arriving file's path, or its
+manifest lists one there that is missing, and that TC Copy does not hold that
+arriving file already (R-TGT-15), Turbo-Collection MUST store that arriving file
+as a separate Content File, and MUST leave that path, and whatever manifest
+entry lists it, unchanged. Turbo-Collection MUST store that arriving file in
+whichever subdirectory its Layout names for it (`photo-path-layout-spec.md`
+R-PHOTO-11). Where its Layout names none, Turbo-Collection MUST store that
+arriving file in that same directory, with `-2` added to its filename before its
+extension, or with whichever next number gives a filename that no entry of that
+directory's manifest has.
+
+> **Example.** `docs/notes.pdf` is imported, edited, and imported again. Its
+> first version stays at `docs/notes.pdf`, and its edited version is stored as
+> `docs/notes-2.pdf`. Importing that directory once more adds nothing.
 
 ---
 
