@@ -12,7 +12,7 @@
   },
   "scripts": {
     "check": "node helpers/scripts-runner.ts lint test",
-    "check:all": "node helpers/scripts-runner.ts lint test:all",
+    "check:all": "node helpers/scripts-runner.ts lint test test:wsl test:tunnels-macos",
     "lint": "node helpers/scripts-runner.ts lint:typecheck lint:format lint:spell",
     "lint:typecheck": "tsc",
     "lint:format": "prettier --write .",
@@ -23,6 +23,7 @@
     "test:windows-and-wsl": "node helpers/scripts-runner.ts test test:wsl",
     "test:tunnels-macos": "node helpers/tunnels-macos-test-runner.ts",
     "test:all": "node helpers/scripts-runner.ts test test:wsl test:tunnels-macos",
+    "connect:tunnels-macos": "node helpers/tunnels-macos-test-runner.ts --connect",
     "update": "node helpers/package-json-npm-updater.ts"
   },
   "devDependencies": {

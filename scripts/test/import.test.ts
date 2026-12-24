@@ -336,6 +336,40 @@ test("R-TGT-16, R-SRC-14: a file takes the next number whose name its directory'
   assert.deepEqual(transfers(), [path.join(stored, "notes.tar-4.gz")]);
 });
 
+test("R-TGT-16, R-SRC-10, R-SRC-14: a new file whose own name looks like a numbered one keeps it, and an edited file takes the number after it, in a dry run as in a real one", async (t) => {
+  const temporary = temporaryDirectory(t);
+  const { tcDirectory } = makeTcCopy(temporary);
+  const folder = makeFolder(temporary, { notes: "first" });
+  const stored = storedDirectory(tcDirectory);
+  await importFolder(folder, tcDirectory);
+  // `notes` comes before `notes-2` in manifest order
+  writeFileUnder(folder, "notes", "second");
+  writeFileUnder(folder, "notes-2", "a file of that name");
+  const entries = collectEntries(t);
+
+  for (const dryRun of [true, false]) {
+    entries.length = 0;
+    await importFolder(folder, tcDirectory, dryRun);
+    assert.deepEqual(
+      entries
+        .filter((entry) => entry.event === "transfer")
+        .map((entry) => entry.to)
+        .sort(),
+      [path.join(stored, "notes-2"), path.join(stored, "notes-3")],
+    );
+  }
+
+  const contents = ["notes", "notes-2", "notes-3"].map((name) =>
+    readFileSync(path.join(stored, name), "utf8"),
+  );
+  assert.deepEqual(contents, ["first", "a file of that name", "second"]);
+
+  // Importing it once more adds nothing (R-SRC-8)
+  entries.length = 0;
+  await importFolder(folder, tcDirectory);
+  assert.ok(entries.every((entry) => entry.event !== "transfer"));
+});
+
 test("R-TGT-15: a photo dated by its modification time, imported again once that time has changed, is held already, and is not stored a second time", async (t) => {
   const temporary = temporaryDirectory(t);
   const { tcDirectory } = makeTcCopy(temporary);

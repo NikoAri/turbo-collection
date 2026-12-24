@@ -79,13 +79,17 @@ How each operating system starts Node for it is in a comment at the top of
 
 Run these from this directory.
 
-| Command                        | What it does                                               |
-| ------------------------------ | ---------------------------------------------------------- |
-| `npm run check`                | `lint` and `test`, at once.                                |
-| `npm run lint`                 | Types, formatting, and spelling. Reformats in place.       |
-| `npm run test`                 | Run the test suite.                                        |
-| `npm run test:windows-and-wsl` | Run the test suite under Windows and Linux in WSL at once. |
-| `node turbo-collection.ts`     | Run the entry point.                                       |
+| Command                         | What it does                                                         |
+| ------------------------------- | -------------------------------------------------------------------- |
+| `npm run check`                 | `lint` and `test`, at once.                                          |
+| `npm run check:all`             | `lint` and `test:all`, at once.                                      |
+| `npm run lint`                  | Types, formatting, and spelling. Reformats in place.                 |
+| `npm run test`                  | Run the test suite.                                                  |
+| `npm run test:windows-and-wsl`  | Run the test suite under Windows and Linux in WSL at once.           |
+| `npm run test:tunnels-macos`    | Run the test suite on a Mac, from Windows, through VS Code's tunnel. |
+| `npm run connect:tunnels-macos` | Hold a connection to that Mac open, so each run on it starts sooner. |
+| `npm run test:all`              | Run the test suite under Windows, Linux in WSL, and macOS at once.   |
+| `node turbo-collection.ts`      | Run the entry point.                                                 |
 
 `lint` is three steps, run at once and each runnable alone: `lint:typecheck`
 (`tsc`), `lint:format` (`prettier --write`), and `lint:spell` (`cspell`). It
@@ -143,12 +147,14 @@ and write a TC Copy (`parallel-safety-spec.md` R-PARALLEL-4).
 | [`mirror.ts`](mirror.ts)                               | What a mirror of two TC Copies copies into each, and what it reports instead.                       |
 | [`tc-copy-contents.ts`](tc-copy-contents.ts)           | Reads what a TC Copy holds: each directory's files, manifest and receipt files.                     |
 | [`content-files.ts`](content-files.ts)                 | A content file's checksum, and a copy of it written and checked in one read.                        |
+| [`content-files-thread.ts`](content-files-thread.ts)   | What each thread `content-files.ts` starts runs.                                                    |
 | [`meta-files.ts`](meta-files.ts)                       | Reads and checks a configuration file and a manifest, and writes a manifest and receipts.           |
 | [`collection-lock.ts`](collection-lock.ts)             | Takes a collection's lock on this computer.                                                         |
 | [`logger.ts`](logger.ts)                               | A run's log: where it goes, what an entry holds, and the entries every run writes.                  |
 | [`paths.ts`](paths.ts)                                 | Checks on a directory a run is given: a link in its path, and a TC Copy above it.                   |
 | [`versions.ts`](versions.ts)                           | The versions that a run's log records and the version report states.                                |
 | [`tcignore.ts`](tcignore.ts)                           | Reads an ignore file, and says whether it ignores a path.                                           |
+| [`photos-export-check.ts`](photos-export-check.ts)     | Says when an export from Photos on a Mac is done and whole. Run by hand; no command runs it.        |
 | [`templates/`](templates/)                             | The starter ignore file that init writes into a TC Copy.                                            |
 | [`helpers/`](helpers/)                                 | What runs package.json scripts at once, or updates it, `NamedMutex`, `TcError`, dates and run IDs.  |
 | [`sample-usage/`](sample-usage/)                       | Code run by hand to show a helper in use. Nothing imports it, and no test runs it.                  |
@@ -198,8 +204,9 @@ run mechanically.
 **Nothing runs by itself.** No CI workflow and no git hook runs the tests or the
 lint: every run is one someone starts. `R-CLI-15` has this code operable under
 each operating system Section 12 names, so the suite is run on each of them by
-hand. From Windows, `npm run test:windows-and-wsl` runs it under Windows and
-under Linux in WSL.
+hand. It is run on all of them before each commit. From Windows,
+`npm run test:all` does that at once, reaching a Mac through VS Code's tunnel;
+[`package.json.md`](package.json.md) says what that needs.
 
 ## Before this writes to anything real
 

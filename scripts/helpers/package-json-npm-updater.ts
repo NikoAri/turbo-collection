@@ -1,12 +1,12 @@
 // Imports only Node's built-ins and helpers that do the same: it runs before
 // node_modules exists, and its `npm ci` deletes node_modules. A test in
 // test/package-json-npm-updater.test.ts runs it with no node_modules.
-import { execSync } from "node:child_process";
+import { exec, execSync } from "node:child_process";
 import console from "node:console";
 import { readFileSync } from "node:fs";
 import process from "node:process";
 import { fileURLToPath, URL } from "node:url";
-import { parseArgs } from "node:util";
+import { parseArgs, promisify } from "node:util";
 
 import { nodeFloorChange } from "./engines-node-floor.ts";
 import { writeNodeTypesException } from "./node-types-version-exception.ts";
@@ -85,14 +85,23 @@ export function getAllDependencies(
 // Run npm through shell: cmd.exe resolves `npm` to `npm.cmd`, and a shell
 // avoids Node's `.cmd` spawn restriction that execFile hits on Windows. That
 // shell reads `npmArgs` as written, so a caller double-quotes any argument
-// carrying a character a shell acts on. Returns output of command if
-// requested.
-function execNpm(npmArgs: string, captureOutput: boolean): string {
-  return execSync(`npm ${npmArgs}`, {
+// carrying a character a shell acts on.
+function execNpm(npmArgs: string): void {
+  execSync(`npm ${npmArgs}`, { cwd: npmCwd, stdio: "inherit" });
+}
+
+// Runs npm as execNpm does, without blocking, and returns its output, so that
+// commands that only read can overlap. What npm writes to standard error, such
+// as a warning, is passed on whole as that command ends. Where it fails, that
+// text is in the error this throws.
+async function readNpm(npmArgs: string): Promise<string> {
+  const { stdout, stderr } = await promisify(exec)(`npm ${npmArgs}`, {
     cwd: npmCwd,
-    encoding: "utf8",
-    stdio: captureOutput ? ["ignore", "pipe", "inherit"] : "inherit",
   });
+  if (stderr !== "") {
+    console.error(stderr.trimEnd());
+  }
+  return stdout;
 }
 
 // Asking `npm view` for `version`: * For a single match, like "latest" or
@@ -167,13 +176,12 @@ export function getRequestedVersion(
 // on: `^` is cmd.exe's escape, `*` globs under a POSIX shell, and `>=24.0.0
 // <=24.19.0` adds a space and two redirects. npm forbids a quote inside a
 // package name or a range, so this wrapping is unambiguous.
-function queryRequestedNpmVersion(
+async function queryRequestedNpmVersion(
   packageName: PackageName,
   requestedRange: VersionRange,
-): Version {
-  const npmViewOutputJson: string = execNpm(
+): Promise<Version> {
+  const npmViewOutputJson = await readNpm(
     `view "${packageName}@${requestedRange}" version --json`,
-    /*captureOutput*/ true,
   );
 
   return getRequestedVersion(npmViewOutputJson, packageName, requestedRange);
@@ -274,7 +282,9 @@ export function getSaveSettings(
     : "--save-exact";
 }
 
-function updateNpmPackageVersions(npmUpdaterCliArgs: NpmUpdaterCliArgs): void {
+async function updateNpmPackageVersions(
+  npmUpdaterCliArgs: NpmUpdaterCliArgs,
+): Promise<void> {
   const packageJsonObj = EnsureJsonParseUrl<PackageJsonType>(packageJsonUrl);
   const origAllDependencies = getAllDependencies(packageJsonObj);
 
@@ -313,22 +323,32 @@ function updateNpmPackageVersions(npmUpdaterCliArgs: NpmUpdaterCliArgs): void {
   }
 
   console.log("Resolving newest versions:");
+  // Each query waits on npm's registry and none on another, so all run at once.
+  const packagesWithVersions = await Promise.all(
+    packagesToUpdate.map(async ({ packageName, requestedRange }) => ({
+      packageName,
+      requestedRange,
+      npmVersion: await queryRequestedNpmVersion(
+        packageName,
+        requestedRange ?? "latest",
+      ),
+    })),
+  );
   // npm takes its save settings once for a whole command, so packages are
   // installed together only where their ranges have one form. Keyed by
   // those settings.
   const nameVersionStringsBySaveSettings: Record<string, string[]> = {};
   const packageLock = findPackageLock();
-  for (const { packageName, requestedRange } of packagesToUpdate) {
+  for (const {
+    packageName,
+    requestedRange,
+    npmVersion,
+  } of packagesWithVersions) {
     const origVersion = EnsureObj(
       origAllDependencies[packageName],
       `${packageName}'s range in package.json`,
     );
     const saveSettings = getSaveSettings(packageName, origVersion);
-
-    const npmVersion = queryRequestedNpmVersion(
-      packageName,
-      requestedRange ?? "latest",
-    );
 
     // A package is left out of this install only where both files already have
     // this version: its range in package.json and whichever version
@@ -397,7 +417,7 @@ function updateNpmPackageVersions(npmUpdaterCliArgs: NpmUpdaterCliArgs): void {
   // Adding specific package on npm install allows modification of package.json
   // So after this command, both package.json and package-lock.json are updated
   for (const npmInstallArgs of npmInstallArgsList) {
-    execNpm(npmInstallArgs, /*captureOutput*/ false);
+    execNpm(npmInstallArgs);
   }
 
   // Verify changes in package.json package.json is read a second time so its
@@ -542,15 +562,17 @@ function raiseNodeFloor(
     return change.enginesNode;
   }
 
-  execNpm(`pkg set "engines.node=${change.enginesNode}"`, false);
-  execNpm("install --package-lock-only", false);
+  execNpm(`pkg set "engines.node=${change.enginesNode}"`);
+  execNpm("install --package-lock-only");
   console.log(
     `package.json: engines.node is now ${change.enginesNode}, the Node running this update`,
   );
   return change.enginesNode;
 }
 
-function updatePackageJson(npmUpdaterCliArgs: NpmUpdaterCliArgs): void {
+async function updatePackageJson(
+  npmUpdaterCliArgs: NpmUpdaterCliArgs,
+): Promise<void> {
   const packageJsonObj = EnsureJsonParseUrl<PackageJsonType>(packageJsonUrl);
 
   // First raise package.json's Node floor, then write `@types/node` in
@@ -571,7 +593,7 @@ function updatePackageJson(npmUpdaterCliArgs: NpmUpdaterCliArgs): void {
   }
 
   if (npmUpdaterCliArgs.dependencies) {
-    updateNpmPackageVersions(npmUpdaterCliArgs);
+    await updateNpmPackageVersions(npmUpdaterCliArgs);
   }
 
   // `npm ci` deletes node_modules and installs exactly what package-lock.json
@@ -583,12 +605,12 @@ function updatePackageJson(npmUpdaterCliArgs: NpmUpdaterCliArgs): void {
     console.log("Dry run: would run `npm ci`");
     return;
   }
-  execNpm("ci", /*captureOutput*/ false);
+  execNpm("ci");
   console.log();
-  console.log("Next: run `npm run lint && npm test`");
+  console.log("Next: run `npm run check`");
 }
 
-function main(): void {
+async function main(): Promise<void> {
   // A command line that cannot be read ends its run after UsageMessage, with
   // its error thrown again for Node to report.
   let npmUpdaterCliArgs: NpmUpdaterCliArgs;
@@ -604,11 +626,11 @@ function main(): void {
     return;
   }
 
-  updatePackageJson(npmUpdaterCliArgs);
+  await updatePackageJson(npmUpdaterCliArgs);
 }
 
 // Run only when executed directly, so a test can import every function above
 // without triggering a real npm run.
 if (import.meta.main) {
-  main();
+  await main();
 }

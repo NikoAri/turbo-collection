@@ -23,6 +23,10 @@ import { TcError } from "./tc-error.ts";
 // lists it, goes to that shell's standard input as a tar archive, so
 // a run tests uncommitted edits as `test:windows-and-wsl` does.
 //
+// Finding that tunnel and connecting to it takes longer than its suite,
+// about 7 seconds when measured. With --connect this script does only
+// that, and holds its connection open for later runs to go through.
+//
 // VS Code's control server is in microsoft/vscode, under `cli/src/`:
 // `tunnels/control_server.rs` serves it, and `tunnels/protocol.rs`
 // defines its messages and PROTOCOL_VERSION.
@@ -36,6 +40,9 @@ const ProtocolVersion = 6;
 // `devtunnel connect` forwarded that port after 2 to 5 seconds when
 // measured.
 const ControlPortWaitSeconds = 30;
+// How long a connection may stay silent before its first message, which
+// VS Code's control server sends unasked
+const FirstMessageWaitSeconds = 5;
 // Where a run's folder goes on the Mac, under its home. macOS cleans
 // `/tmp` and `$TMPDIR` of what goes unused for days, and leaves
 // `~/Library/Caches` alone.
@@ -173,9 +180,33 @@ export function macScript(runId: string): string {
   ].join(" && ");
 }
 
+// Connects to the Mac's tunnel with `devtunnel connect` in WSL.
+// `devtunnelOutput` gives the end of what it wrote so far. Killing this
+// wsl.exe ends devtunnel in WSL too; closing its standard input does
+// not, as measured.
+function startDevtunnel(): {
+  devtunnel: ChildProcess;
+  devtunnelOutput: () => string;
+} {
+  const tunnelId = macTunnelIdOf(listVsCodeTunnels());
+  const devtunnel = spawn(
+    "wsl.exe",
+    ["-e", "bash", "-ic", 'exec devtunnel connect "$1"', "bash", tunnelId],
+    { stdio: ["ignore", "pipe", "pipe"] },
+  );
+  let output = "";
+  const keepEnd = (text: string) => {
+    output = (output + text).slice(-4000);
+  };
+  devtunnel.stdout.setEncoding("utf8").on("data", keepEnd);
+  devtunnel.stderr.setEncoding("utf8").on("data", keepEnd);
+  return { devtunnel, devtunnelOutput: () => output };
+}
+
 // Opens a connection to VS Code's control server through `devtunnel`,
-// trying again while nothing listens yet, until ControlPortWaitSeconds
-// pass or `devtunnel` ends. `devtunnelOutput` is what it wrote so far.
+// trying again while it does not answer yet, until
+// ControlPortWaitSeconds pass or `devtunnel` ends. `devtunnelOutput`
+// gives what it wrote so far.
 async function openControlServer(
   devtunnel: ChildProcess,
   devtunnelOutput: () => string,
@@ -188,10 +219,9 @@ async function openControlServer(
       );
     }
     try {
-      return await connectOnce();
+      return await connectOnce(ControlPort);
     } catch (e) {
-      const refused = (e as { code?: string }).code === "ECONNREFUSED";
-      if (!refused || Date.now() > deadline) {
+      if (Date.now() > deadline) {
         throw new TcError(
           `VS Code's tunnel did not answer at 127.0.0.1:${ControlPort} within ${ControlPortWaitSeconds} seconds. devtunnel connect wrote: ${devtunnelOutput()}`,
           { cause: e },
@@ -202,11 +232,30 @@ async function openControlServer(
   }
 }
 
-function connectOnce(): Promise<Socket> {
+// Connects to VS Code's control server at `port`, and gives that
+// connection once its first message arrives, still unread. Being
+// accepted is not enough: for a moment after a run, WSL still accepts
+// a connection to a port whose devtunnel has ended, then closes it.
+export function connectOnce(port: number): Promise<Socket> {
   return new Promise((resolve, reject) => {
-    const socket = connect(ControlPort, "127.0.0.1");
+    const socket = connect(port, "127.0.0.1");
     socket.once("error", reject);
-    socket.once("connect", () => {
+    socket.setTimeout(FirstMessageWaitSeconds * 1000, () =>
+      socket.destroy(
+        new TcError(
+          `127.0.0.1:${port} sent nothing within ${FirstMessageWaitSeconds} seconds.`,
+        ),
+      ),
+    );
+    // Emitted too where a connection ends, with nothing to read then
+    socket.once("readable", () => {
+      if (socket.readableLength === 0) {
+        socket.destroy(
+          new TcError(`127.0.0.1:${port} closed without a message.`),
+        );
+        return;
+      }
+      socket.setTimeout(0);
       socket.off("error", reject);
       resolve(socket);
     });
@@ -324,7 +373,29 @@ async function runSuiteOnMac(socket: Socket, runId: string): Promise<number> {
   );
 }
 
+// Holds a connection to the Mac's tunnel open until Ctrl+C, which ends
+// devtunnel with this process.
+async function keepConnected(): Promise<void> {
+  const { devtunnel, devtunnelOutput } = startDevtunnel();
+  const devtunnelClosed = once(devtunnel, "close");
+  try {
+    const socket = await openControlServer(devtunnel, devtunnelOutput);
+    socket.destroy();
+    console.log(
+      "Connected to the Mac. Each run of test:tunnels-macos goes through this connection until Ctrl+C here.",
+    );
+    const [status] = await devtunnelClosed;
+    throw new TcError(
+      `devtunnel connect in WSL ended with status ${status}, and this connection with it. Run this command again to connect again. It wrote: ${devtunnelOutput()}`,
+    );
+  } finally {
+    devtunnel.kill();
+  }
+}
+
 type TunnelsMacosCliArgs = {
+  // --connect: hold a connection open, and run no test
+  connect: boolean;
   // --help: show UsageMessage, and do nothing else
   help: boolean;
 };
@@ -342,7 +413,12 @@ exclude, goes to a new folder on the Mac, under
 The Mac keeps its newest ${KeptMacRuns} runs' folders. Needs devtunnel in WSL,
 signed in to the GitHub account VS Code's tunnel on the Mac uses.
 
+A run goes through a connection that --connect holds open, and makes its own
+where there is none.
+
 Options:
+      --connect          Connect to that tunnel and stay connected until
+                         Ctrl+C, running no test. Default: off; --no-connect
   -h, --help             Show this help and exit.
 `;
 
@@ -351,11 +427,13 @@ Options:
 export function parseCliArgs(argv: readonly string[]): TunnelsMacosCliArgs {
   const { values } = parseArgs({
     args: [...argv],
+    allowNegative: true,
     options: {
+      connect: { type: "boolean", default: false },
       help: { type: "boolean", short: "h", default: false },
     },
   });
-  return { help: values.help };
+  return { connect: values.connect, help: values.help };
 }
 
 async function main(): Promise<void> {
@@ -378,23 +456,27 @@ async function main(): Promise<void> {
     );
   }
 
-  const tunnelId = macTunnelIdOf(listVsCodeTunnels());
-  // Killing this wsl.exe ends devtunnel in WSL too; closing its
-  // standard input does not, as measured.
-  const devtunnel = spawn(
-    "wsl.exe",
-    ["-e", "bash", "-ic", 'exec devtunnel connect "$1"', "bash", tunnelId],
-    { stdio: ["ignore", "pipe", "pipe"] },
-  );
-  let devtunnelOutput = "";
-  devtunnel.stdout.setEncoding("utf8").on("data", (text: string) => {
-    devtunnelOutput += text;
-  });
-  devtunnel.stderr.setEncoding("utf8").on("data", (text: string) => {
-    devtunnelOutput += text;
-  });
+  // A connection already open, or none, whatever the reason
+  const openSocket = await connectOnce(ControlPort).catch(() => undefined);
+  if (cliArgs.connect) {
+    if (openSocket !== undefined) {
+      openSocket.destroy();
+      throw new TcError(
+        `127.0.0.1:${ControlPort} reaches the Mac already, through this command in another terminal or a run under way.`,
+      );
+    }
+    await keepConnected();
+    return;
+  }
+  if (openSocket !== undefined) {
+    console.log("Going through a connection already open");
+    process.exitCode = await runSuiteOnMac(openSocket, generateRunId());
+    return;
+  }
+
+  const { devtunnel, devtunnelOutput } = startDevtunnel();
   try {
-    const socket = await openControlServer(devtunnel, () => devtunnelOutput);
+    const socket = await openControlServer(devtunnel, devtunnelOutput);
     process.exitCode = await runSuiteOnMac(socket, generateRunId());
   } finally {
     devtunnel.kill();
