@@ -22,6 +22,7 @@ here.
 | [`specs/layouts/supplied-path-layout-spec.md`](../specs/layouts/supplied-path-layout-spec.md) | Where a file goes when it is kept at the path its import source supplied: a folder brought in whole, and the floor beneath every other layout.                   | implementation   | yes              |
 | `specs/importers/<import-source>/*-importer-spec.md`                                          | Which files an import from one import source takes in, what supplied path each carries, and which layout governs them.                                           | implementation   | yes              |
 | `specs/importers/<import-source>/*-importer-procedure.md`                                     | Steps a human operator follows to get photos out of a vendor's service for an import, such as iCloud's.                                                          | operator         | no               |
+| `specs/importers/<import-source>/*-importer-procedure-details.md`                             | Background for that procedure: why each step is there, and where its clicks were seen to work.                                                                   | nothing          | no               |
 | [`specs/procedures/*-procedure.md`](../specs/procedures/)                                     | What a person does, one document per sitting: setup, import, backup, off-site, release. Steps only; reasoning lives in [`decisions/`](decisions/).               | operator         | no               |
 | [`specs/language-requirement.md`](../specs/language-requirement.md)                           | How a normative document is written, so its English stays interpretable across decades.                                                                          | document authors | no               |
 | [`specs/version-requirement.md`](../specs/version-requirement.md)                             | How a normative document is numbered, published, archived, and corrected.                                                                                        | document authors | no               |
@@ -36,7 +37,8 @@ code.
 
 Filenames carry the classification, so it survives a file being separated from
 its directory: `-spec.md` binds the implementation, `-procedure.md` binds an
-operator, `-requirement.md` binds document authors, `-decision.md` binds nobody.
+operator, `-requirement.md` binds document authors, `-details.md` and
+`-decision.md` bind nobody.
 
 ## Requirement-ID prefixes
 

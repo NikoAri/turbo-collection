@@ -77,6 +77,7 @@ Each document has one job:
 | `*-spec.md`         | the implementation | machine     | yes, and only these |
 | `*-procedure.md`    | the operator       | human       | no                  |
 | `*-requirement.md`  | document authors   | human       | no                  |
+| `*-details.md`      | nothing            | n/a         | no                  |
 | anything in `docs/` | nothing            | n/a         | no                  |
 
 Directories group by topic; the name carries the classification. A top-level
