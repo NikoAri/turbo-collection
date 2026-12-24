@@ -1,11 +1,17 @@
 import assert from "node:assert/strict";
+import { Buffer } from "node:buffer";
 import { execFileSync } from "node:child_process";
+import { once } from "node:events";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:net";
+import type { AddressInfo, Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import type { TestContext } from "node:test";
 
 import {
+  connectOnce,
   listWorkingTree,
   macScript,
   macTunnelIdOf,
@@ -130,6 +136,45 @@ test("the Mac's script makes its run's folder before removing all but the newest
     positions,
     [...positions].sort((a, b) => a - b),
   );
+});
+
+// Starts a server that answers each connection with `answer`, and gives
+// its port.
+async function listen(
+  t: TestContext,
+  answer: (socket: Socket) => void,
+): Promise<number> {
+  const server = createServer(answer).listen(0, "127.0.0.1");
+  t.after(() => server.close());
+  await once(server, "listening");
+  return (server.address() as AddressInfo).port;
+}
+
+test("a connection is given once its first message arrives, with that message unread", async (t) => {
+  const port = await listen(t, (socket) => socket.end("first"));
+  const received: Buffer[] = [];
+  for await (const segment of await connectOnce(port)) {
+    received.push(segment as Buffer);
+  }
+  assert.equal(Buffer.concat(received).toString(), "first");
+});
+
+test("a connection that closes without a message, and a port where nothing listens, are errors", async (t) => {
+  const port = await listen(t, (socket) => socket.end());
+  await assert.rejects(connectOnce(port), /closed without a message/);
+
+  const unused = createServer().listen(0, "127.0.0.1");
+  await once(unused, "listening");
+  const unusedPort = (unused.address() as AddressInfo).port;
+  unused.close();
+  await once(unused, "close");
+  await assert.rejects(connectOnce(unusedPort), { code: "ECONNREFUSED" });
+});
+
+test("--connect holds a connection open, a later --no-connect overrides it, and it is off by default", () => {
+  assert.equal(parseCliArgs(["--connect"]).connect, true);
+  assert.equal(parseCliArgs(["--connect", "--no-connect"]).connect, false);
+  assert.equal(parseCliArgs([]).connect, false);
 });
 
 test("-h asks for help, and an operand or an unknown option is an error", () => {

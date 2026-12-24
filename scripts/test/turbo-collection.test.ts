@@ -10,7 +10,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { availableParallelism, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { describe, test, type TestContext } from "node:test";
@@ -113,9 +113,9 @@ function configurationFileOf(directory: string): string {
   );
 }
 
-// Most of these tests wait for a process they start, so they overlap, as many
-// at once as this computer runs in parallel.
-describe("turbo-collection.ts", { concurrency: availableParallelism() }, () => {
+// Most of these tests wait for a process they start, so all of them start at
+// once.
+describe("turbo-collection.ts", { concurrency: true }, () => {
   test("R-INIT-2: given no directory, init makes the current directory a TC Directory, and exits with status 0", async (t) => {
     const temporary = temporaryDirectory(t);
     const directory = path.join(temporary, "Family Photos");

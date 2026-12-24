@@ -13,7 +13,11 @@ import {
 import path from "node:path";
 
 import { takeCollectionLock } from "./collection-lock.ts";
-import { copyAndChecksum, isTcCopyUnwritable } from "./content-files.ts";
+import {
+  copyAndChecksum,
+  isTcCopyUnwritable,
+  mapAtOnce,
+} from "./content-files.ts";
 import {
   readTcCopy,
   tcCopyNameOfReceiptFile,
@@ -234,7 +238,7 @@ export async function backUp(
   ] as const) {
     const copied: Copied = { files: 0, bytes: 0 };
     try {
-      mirrorInto(context, into, from, copyPlan, copied);
+      await mirrorInto(context, into, from, copyPlan, copied);
     } catch (e) {
       logger.error(e);
       context.problems++;
@@ -619,21 +623,23 @@ function reportSeparated(
 
 // Copies into TC Copy `into` from TC Copy `from` what `copyPlan` names, adding
 // what it copies to `copied`. A TC Copy that cannot be written at all ends this
-// at once, with an error (R-BACKUP-8). What could not be copied is recorded
-// either way, in an error file of each directory of `from` it was to be copied
-// from (meta-file-spec.md R-MFILE-13): one file for each, though files of one
-// directory can go to several.
-function mirrorInto(
+// at once, with an error (R-BACKUP-8). Directories are copied in turn, so a
+// backup that is stopped keeps each one it finished, listed in its manifest
+// (R-BACKUP-9). What could not be copied is recorded either way, in an error
+// file of each directory of `from` it was to be copied from (meta-file-spec.md
+// R-MFILE-13): one file for each, though files of one directory can go to
+// several.
+async function mirrorInto(
   context: BackupContext,
   into: BackupTcCopy,
   from: BackupTcCopy,
   copyPlan: CopyPlan,
   copied: Copied,
-): void {
+): Promise<void> {
   const errors = new Map<string, MirrorErrors>();
   try {
     for (const copying of copyPlan.directories) {
-      mirrorDirectory(context, into, from, copying, copied, errors);
+      await mirrorDirectory(context, into, from, copying, copied, errors);
     }
   } finally {
     for (const [fromDirectory, { intoDirectory, messages }] of errors) {
@@ -644,22 +650,22 @@ function mirrorInto(
   }
 }
 
-// Copies into one directory of TC Copy `into` what `copying` names. Each
-// content file is written straight to its path, and checked against its
-// entry as it is copied; once that directory's files are written, its
-// manifest lists those that match (R-BACKUP-9, R-BACKUP-12, R-BACKUP-13,
-// turbo-collection-spec.md R-TGT-13). Then it gets its arrival file
-// (verify-spec.md R-REC-5), and the receipt files the other TC Copy holds there
-// (R-REC-6). A file that cannot be copied is added to `errors`, under its
-// directory in TC Copy `from`.
-function mirrorDirectory(
+// Copies into one directory of TC Copy `into` what `copying` names. Content
+// files are copied at once, each written straight to its path and checked
+// against its entry as it is copied; once all of them are written, that
+// directory's manifest lists those that match (R-BACKUP-9, R-BACKUP-12,
+// R-BACKUP-13, turbo-collection-spec.md R-TGT-13). Then it gets its arrival
+// file (verify-spec.md R-REC-5), and the receipt files the other TC Copy holds
+// there (R-REC-6). A file that cannot be copied is added to `errors`, under
+// its directory in TC Copy `from`.
+async function mirrorDirectory(
   context: BackupContext,
   into: BackupTcCopy,
   from: BackupTcCopy,
   copying: DirectoryCopying,
   copied: Copied,
   errors: Map<string, MirrorErrors>,
-): void {
+): Promise<void> {
   const intoDirectory = path.join(into.root, copying.to);
   const fromDirectory = path.join(from.root, copying.from);
   const written: FileCopying[] = [];
@@ -683,8 +689,11 @@ function mirrorDirectory(
     writeManifest(intoDirectory, { ...manifest, files: kept });
   }
 
-  for (const file of copying.files) {
-    const entry = copyFile(context, into, from, copying, file, errors);
+  const entries = await mapAtOnce(copying.files, (file) =>
+    copyFile(context, into, from, copying, file, errors),
+  );
+  for (const [index, file] of copying.files.entries()) {
+    const entry = entries[index];
     if (entry !== undefined) {
       written.push(file);
       copied.files++;
@@ -716,14 +725,14 @@ function isOneName(name: string): boolean {
 // entry it is to be listed with there, or undefined where it copied nothing
 // it may list, after logging why and keeping that in `errors`. A dry run
 // copies nothing, and returns what a real run would list.
-function copyFile(
+async function copyFile(
   context: BackupContext,
   into: BackupTcCopy,
   from: BackupTcCopy,
   copying: DirectoryCopying,
   file: FileCopying,
   errors: Map<string, MirrorErrors>,
-): ManifestEntry | undefined {
+): Promise<ManifestEntry | undefined> {
   const own = file.elsewhere ?? copying;
   const fromDirectory = path.join(from.root, own.from);
   const source = path.join(fromDirectory, file.from);
@@ -775,7 +784,7 @@ function copyFile(
   let written: { size: number; checksum: string } | undefined;
   try {
     mkdirSync(path.dirname(target), { recursive: true });
-    written = copyAndChecksum(source, target);
+    written = await copyAndChecksum(source, target, writesOver);
   } catch (e) {
     if (isTcCopyUnwritable(e, into.root)) {
       throw new TcError(

@@ -13,7 +13,7 @@ recorded here so they do not come back by habit.
 
 ```
 check                  node helpers/scripts-runner.ts lint test
-check:all              node helpers/scripts-runner.ts lint test:all
+check:all              node helpers/scripts-runner.ts lint test test:wsl test:tunnels-macos
 lint                   node helpers/scripts-runner.ts lint:typecheck lint:format lint:spell
 lint:typecheck         tsc
 lint:format            prettier --write .
@@ -24,17 +24,18 @@ test:wsl               wsl -e bash -ic "npm run test"
 test:windows-and-wsl   node helpers/scripts-runner.ts test test:wsl
 test:tunnels-macos     node helpers/tunnels-macos-test-runner.ts
 test:all               node helpers/scripts-runner.ts test test:wsl test:tunnels-macos
+connect:tunnels-macos  node helpers/tunnels-macos-test-runner.ts --connect
 update                 node helpers/package-json-npm-updater.ts
 ```
 
 The flags that do appear (`--write`, `--test`, `--experimental-test-coverage`,
-and the `-e` and `-ic` of `test:wsl`) select a mode or turn on a capability;
-none tunes a preference, and that is the line worth holding. Each script is
-otherwise the tool's default behavior pointed at the current directory.
-`node --test` takes no path: it discovers `test/` and any `*.test.ts` on its
-own. `test:coverage` adds `--experimental-test-coverage` because Node exposes
-coverage no other way; it only reports and sets no threshold, so it never fails
-a run, and plain `test` stays without it.
+`--connect`, and the `-e` and `-ic` of `test:wsl`) select a mode or turn on a
+capability; none tunes a preference, and that is the line worth holding. Each
+script is otherwise the tool's default behavior pointed at the current
+directory. `node --test` takes no path: it discovers `test/` and any `*.test.ts`
+on its own. `test:coverage` adds `--experimental-test-coverage` because Node
+exposes coverage no other way; it only reports and sets no threshold, so it
+never fails a run, and plain `test` stays without it.
 
 `test:windows-and-wsl` runs `test` under Windows and under Linux in WSL, from a
 Windows terminal, so one command covers Windows and the Linux that WSL runs on
@@ -43,8 +44,8 @@ makes that bash interactive, so it reads `~/.bashrc`, where WSL's Linux has Node
 on its `PATH`. Under macOS, `test` alone is the suite.
 
 **`check`, `check:all`, `lint`, `test:windows-and-wsl`, `test:tunnels-macos`,
-`test:all` and `update` are the exceptions: each runs a helper of this
-repository's own**, not a third-party tool.
+`test:all`, `connect:tunnels-macos` and `update` are the exceptions: each runs a
+helper of this repository's own**, not a third-party tool.
 
 `check`, `check:all`, `lint`, `test:windows-and-wsl` and `test:all` invoke
 [`scripts-runner.ts`](helpers/scripts-runner.ts), which runs the scripts it is
@@ -59,7 +60,9 @@ linter missed a finding and no test failed.
 terminal: Windows, Linux in WSL, and a Mac through `test:tunnels-macos`, whose
 needs it shares. Where no Mac is connected, that part fails and says so, and
 both others still report. `check:all` runs `lint` beside it, once, under Windows
-alone: a linter reads text, and gives one answer on every system.
+alone: a linter reads text, and gives one answer on every system. It names each
+suite rather than `test:all`, whose output would come whole, only once the Mac's
+run ends.
 
 `test:tunnels-macos` runs the suite on a Mac from a Windows terminal, even where
 that Mac is on another network. It invokes
@@ -72,6 +75,14 @@ Microsoft's command line for such tunnels, in WSL, signed in to the GitHub
 account that tunnel uses, and exactly one of that account's VS Code tunnels
 connected. VS Code's control server says which version of its protocol it
 speaks, and a run goes on only with the version this helper was written for.
+
+`connect:tunnels-macos` holds a connection to that Mac open in a terminal of its
+own until Ctrl+C, and every run on the Mac goes through it, those under
+`test:all` and `check:all` included. It is optional: a run that finds no such
+connection makes its own. Finding a tunnel and connecting to it takes longer
+than the suite does there. Measured on 2026-12-23, `test:tunnels-macos` took 4
+seconds with a connection open and 10 to 17 without, and `check:all` took 7 in
+place of 15 to 17.
 
 `update` invokes
 [`package-json-npm-updater.ts`](helpers/package-json-npm-updater.ts), which

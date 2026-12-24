@@ -1,20 +1,19 @@
-import { Buffer } from "node:buffer";
-import { createHash } from "node:crypto";
 import {
-  closeSync,
-  fsyncSync,
   lstatSync,
   mkdirSync,
-  openSync,
   readdirSync,
   readFileSync,
-  readSync,
   statSync,
-  writeSync,
 } from "node:fs";
 import path from "node:path";
 
 import { takeCollectionLock } from "./collection-lock.ts";
+import {
+  checksumOf,
+  copyAndChecksum,
+  isTcCopyUnwritable,
+  mapAtOnce,
+} from "./content-files.ts";
 import { dateToString } from "./helpers/date-helper.ts";
 import { TcError } from "./helpers/tc-error.ts";
 import {
@@ -217,6 +216,9 @@ export async function importIntoTcCopy(
     placed: new Map(),
     held: new Map(),
   };
+  // Directories are filled in turn, so an import that is stopped keeps each one
+  // it finished, listed in its manifest (turbo-collection-spec.md R-TGT-13).
+  //
   // A photo whose name its directory holds with other content goes on to a
   // subdirectory (photo-path-layout-spec.md R-PHOTO-11), and each round of
   // such photos is imported in turn, unless `isIgnored` ignores its new place
@@ -226,7 +228,12 @@ export async function importIntoTcCopy(
     const moved: PlacedItem[] = [];
     for (const [directory, group] of groups) {
       moved.push(
-        ...importIntoDirectory(context, directory, group.layout, group.items),
+        ...(await importIntoDirectory(
+          context,
+          directory,
+          group.layout,
+          group.items,
+        )),
       );
     }
     groups = byDirectory(
@@ -662,12 +669,12 @@ function quoted(names: readonly string[]): string {
 // file was left out (meta-file-spec.md R-MFILE-13, R-MFILE-16). Returns each
 // photo this directory holds another file's name for, with a subdirectory it
 // goes to instead (photo-path-layout-spec.md R-PHOTO-11).
-function importIntoDirectory(
+async function importIntoDirectory(
   context: ImportContext,
   relativeDirectory: string,
   layout: LayoutStamp,
   items: readonly Item[],
-): PlacedItem[] {
+): Promise<PlacedItem[]> {
   const errors: string[] = [];
   const moved: PlacedItem[] = [];
 
@@ -775,20 +782,42 @@ function importIntoDirectory(
   };
 
   let wrote = false;
-  for (const item of items) {
-    const entry = importFile(
-      context,
-      directory,
-      item,
-      listed,
-      wouldWrite,
-      leaveOut,
-      otherNameFor,
-    );
+  const listWritten = (entry: ManifestEntry | undefined): void => {
     if (entry !== undefined) {
       list(entry);
       wrote = true;
     }
+  };
+
+  // Every file that is first of `items` to have its name is imported at once,
+  // each under that name alone, so no two are written to one path. Every other
+  // file, and each of those whose name a file of other content has, then goes
+  // in turn, since its name depends on what is there by then.
+  const firstOfName = new Map<string, Item>();
+  for (const item of items) {
+    firstOfName.getOrInsert(pathKeyOf(nameOf(item.suppliedPath)), item);
+  }
+  const atOnce = new Set(firstOfName.values());
+  const inTurn = new Set(items.filter((item) => !atOnce.has(item)));
+  const importedAtOnce = await mapAtOnce([...atOnce], (item) =>
+    importFile(context, directory, item, listed, wouldWrite, leaveOut, () => {
+      inTurn.add(item);
+      return undefined;
+    }),
+  );
+  importedAtOnce.forEach(listWritten);
+  for (const item of items.filter((each) => inTurn.has(each))) {
+    listWritten(
+      await importFile(
+        context,
+        directory,
+        item,
+        listed,
+        wouldWrite,
+        leaveOut,
+        otherNameFor,
+      ),
+    );
   }
 
   if (!context.dryRun && wrote) {
@@ -855,7 +884,7 @@ function ensureFileOrDirectory(target: string): void {
 // it, as a real import would. A file that cannot be read or written is left
 // out, and one that a TC Copy cannot take at all, such as on a full drive, ends
 // its run (R-SRC-26).
-function importFile(
+async function importFile(
   context: ImportContext,
   directory: string,
   item: Item,
@@ -863,7 +892,7 @@ function importFile(
   wouldWrite: Map<string, Arrival>,
   leaveOut: (item: Item, reason: string) => void,
   otherNameFor: (item: Item, heldSuppliedPath: string) => string | undefined,
-): ManifestEntry | undefined {
+): Promise<ManifestEntry | undefined> {
   if (!isPlaceable(item.suppliedPath)) {
     leaveOut(
       item,
@@ -921,10 +950,11 @@ function importFile(
       .filter((held) => held.size === size)
       .map((held) => held.checksum);
     if (earlier?.size === size) {
-      checksums.push(checksumOf(earlier.readPath));
+      checksums.push(await checksumOf(earlier.readPath));
     }
     isHeld =
-      checksums.length > 0 && checksums.includes(checksumOf(item.readPath));
+      checksums.length > 0 &&
+      checksums.includes(await checksumOf(item.readPath));
   } catch (e) {
     leaveOut(item, `it cannot be read (${(e as Error).message}).`);
     return undefined;
@@ -945,7 +975,8 @@ function importFile(
   const target = path.join(directory, name);
   ensureFileOrDirectory(target);
 
-  if (lstatSync(target, { throwIfNoEntry: false })?.isDirectory()) {
+  const targetStats = lstatSync(target, { throwIfNoEntry: false });
+  if (targetStats?.isDirectory()) {
     leaveOut(item, `"${target}" in the TC Copy is a directory.`);
     return undefined;
   }
@@ -971,7 +1002,13 @@ function importFile(
   let written: { size: number; checksum: string } | undefined;
   try {
     mkdirSync(directory, { recursive: true });
-    written = copyAndChecksum(item.readPath, target);
+    // Only a file no manifest lists is written over (R-SRC-23,
+    // turbo-collection-spec.md R-TGT-13)
+    written = await copyAndChecksum(
+      item.readPath,
+      target,
+      targetStats !== undefined,
+    );
   } catch (e) {
     if (isTcCopyUnwritable(e, context.tcDirectory)) {
       throw new TcError(
@@ -1037,82 +1074,4 @@ function logTransfer(
     toString: () =>
       `${context.dryRun ? "Would copy" : "Copied"} ${from} to ${to}`,
   });
-}
-
-// Whether `error` says that the TC Copy in `tcDirectory` cannot be written:
-// its drive gone, read-only or full (R-SRC-26).
-function isTcCopyUnwritable(error: unknown, tcDirectory: string): boolean {
-  const code = (error as NodeJS.ErrnoException).code;
-  if (code === "ENOSPC" || code === "EROFS") {
-    return true;
-  }
-  try {
-    return statSync(tcDirectory, { throwIfNoEntry: false }) === undefined;
-  } catch {
-    return true;
-  }
-}
-
-// How much of a file is read and written at a time.
-const ChunkSize = 1024 * 1024;
-
-// `file`'s SHA-256 checksum, in lower-case hexadecimal.
-function checksumOf(file: string): string {
-  const hash = createHash("sha256");
-  const descriptor = openSync(file, "r");
-  try {
-    const buffer = Buffer.alloc(ChunkSize);
-    let bytesRead: number;
-    while ((bytesRead = readSync(descriptor, buffer)) > 0) {
-      hash.update(buffer.subarray(0, bytesRead));
-    }
-  } finally {
-    closeSync(descriptor);
-  }
-  return hash.digest("hex");
-}
-
-// Copies a file at `from` to `to`, writing over a file there, and returns a
-// length and a checksum of what it wrote, once that is on its drive. Returns
-// undefined where `from` changed in size or modification time while it was
-// read (R-SRC-26); what was written stays, a file no manifest lists
-// (turbo-collection-spec.md R-TGT-13).
-function copyAndChecksum(
-  from: string,
-  to: string,
-): { size: number; checksum: string } | undefined {
-  const before = statSync(from);
-  const hash = createHash("sha256");
-  let size = 0;
-  const input = openSync(from, "r");
-  try {
-    const output = openSync(to, "w");
-    try {
-      const buffer = Buffer.alloc(ChunkSize);
-      let bytesRead: number;
-      while ((bytesRead = readSync(input, buffer)) > 0) {
-        hash.update(buffer.subarray(0, bytesRead));
-        // A write may take fewer bytes than it is given.
-        let offset = 0;
-        while (offset < bytesRead) {
-          offset += writeSync(output, buffer, offset, bytesRead - offset);
-        }
-        size += bytesRead;
-      }
-      fsyncSync(output);
-    } finally {
-      closeSync(output);
-    }
-  } finally {
-    closeSync(input);
-  }
-  const after = statSync(from);
-  if (
-    after.size !== before.size ||
-    after.mtimeMs !== before.mtimeMs ||
-    size !== before.size
-  ) {
-    return undefined;
-  }
-  return { size, checksum: hash.digest("hex") };
 }
