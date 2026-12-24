@@ -10,7 +10,9 @@ An import source's specification is an _importer specification_, named
 "Turbo-Collection: Local Folder Importer Specification" and "Turbo-Collection:
 iCloud Importer Procedure". Prose says _importer specification_ wherever it
 means one, a possessive included: "its importer specification states", never
-"that import source's specification states".
+"that import source's specification states". Background for a procedure goes
+beside it, in `<import-source>-importer-procedure-details.md`, so that procedure
+holds its steps and little else.
 
 **A specification is named for what it binds.** An importer specification binds
 Turbo-Collection's implementation: which files an Importer takes in, and which
