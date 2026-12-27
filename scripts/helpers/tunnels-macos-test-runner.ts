@@ -32,7 +32,7 @@ import { TcError } from "./tc-error.ts";
 // defines its messages and PROTOCOL_VERSION.
 
 // CONTROL_PORT in VS Code's `cli/src/constants.rs`
-const ControlPort = 31545;
+export const ControlPort = 31545;
 // PROTOCOL_VERSION in VS Code's `cli/src/tunnels/protocol.rs`. Any
 // other version ends a run, since version 4 changed how messages are
 // framed, and another change could too.
@@ -184,7 +184,7 @@ export function macScript(runId: string): string {
 // `devtunnelOutput` gives the end of what it wrote so far. Killing this
 // wsl.exe ends devtunnel in WSL too; closing its standard input does
 // not, as measured.
-function startDevtunnel(): {
+export function startDevtunnel(): {
   devtunnel: ChildProcess;
   devtunnelOutput: () => string;
 } {
@@ -207,7 +207,7 @@ function startDevtunnel(): {
 // trying again while it does not answer yet, until
 // ControlPortWaitSeconds pass or `devtunnel` ends. `devtunnelOutput`
 // gives what it wrote so far.
-async function openControlServer(
+export async function openControlServer(
   devtunnel: ChildProcess,
   devtunnelOutput: () => string,
 ): Promise<Socket> {
