@@ -79,7 +79,9 @@ export type ControlMessage = {
 
 // Lists this account's tunnels that VS Code runs, which carry the
 // label `vscode-server-launcher`, with devtunnel in WSL. `bash -ic`
-// reads `~/.bashrc`, which puts Homebrew's commands on PATH.
+// reads `~/.bashrc`, which puts Homebrew's commands on PATH. Without
+// `windowsHide`, here and in startDevtunnel, wsl.exe opens a window of its
+// own where its caller has no terminal.
 function listVsCodeTunnels(): DevTunnelList {
   let listJson: string;
   try {
@@ -91,7 +93,11 @@ function listVsCodeTunnels(): DevTunnelList {
         "-ic",
         "devtunnel list --labels vscode-server-launcher --json",
       ],
-      { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+      {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+        windowsHide: true,
+      },
     );
   } catch (e) {
     throw new TcError(
@@ -192,7 +198,7 @@ export function startDevtunnel(): {
   const devtunnel = spawn(
     "wsl.exe",
     ["-e", "bash", "-ic", 'exec devtunnel connect "$1"', "bash", tunnelId],
-    { stdio: ["ignore", "pipe", "pipe"] },
+    { stdio: ["ignore", "pipe", "pipe"], windowsHide: true },
   );
   let output = "";
   const keepEnd = (text: string) => {
@@ -239,14 +245,14 @@ export async function openControlServer(
 export function connectOnce(port: number): Promise<Socket> {
   return new Promise((resolve, reject) => {
     const socket = connect(port, "127.0.0.1");
-    socket.once("error", reject);
-    socket.setTimeout(FirstMessageWaitSeconds * 1000, () =>
+    const giveUp = () =>
       socket.destroy(
         new TcError(
           `127.0.0.1:${port} sent nothing within ${FirstMessageWaitSeconds} seconds.`,
         ),
-      ),
-    );
+      );
+    socket.once("error", reject);
+    socket.setTimeout(FirstMessageWaitSeconds * 1000, giveUp);
     // Emitted too where a connection ends, with nothing to read then
     socket.once("readable", () => {
       if (socket.readableLength === 0) {
@@ -255,7 +261,10 @@ export function connectOnce(port: number): Promise<Socket> {
         );
         return;
       }
+      // Both, since a time limit set to 0 keeps its listener, which would
+      // answer for a limit its caller sets later
       socket.setTimeout(0);
+      socket.off("timeout", giveUp);
       socket.off("error", reject);
       resolve(socket);
     });

@@ -1,5 +1,5 @@
 import console from "node:console";
-import { closeSync, mkdirSync, openSync, writeSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
@@ -134,8 +134,10 @@ export class RunLog implements Logger, Disposable {
   // for a failure, and on standard output otherwise.
   log(entryOrText: LogEntry | string): void {
     const entry = logEntryOf(entryOrText);
-    // `JSON.stringify` leaves out `toString`, a function
-    writeSync(
+    // `JSON.stringify` leaves out `toString`, a function. `writeFileSync` adds
+    // to an open file, and writes a whole line or throws, where `writeSync` can
+    // write a part of it and throw nothing.
+    writeFileSync(
       this.#file,
       `${JSON.stringify({ date: dateToString(new Date()), ...entry })}\n`,
     );

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   mkdirSync,
@@ -10,7 +11,9 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import process from "node:process";
 import { test, type TestContext } from "node:test";
+import { URL } from "node:url";
 
 import {
   compareManifestNames,
@@ -28,6 +31,19 @@ function temporaryDirectory(t: TestContext): string {
   );
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   return directory;
+}
+
+// Runs `code`, an ES module, in a Node process that can write no more than a
+// file's first kilobyte, as on a drive that is almost full. It records no test
+// coverage, since that limit would cut its coverage file short too.
+function runWhereFilesEndEarly(code: string): SpawnSyncReturns<string> {
+  const limitThenRun = 'unset NODE_V8_COVERAGE && ulimit -f 1 && exec "$@"';
+  const nodeArgs = ["--input-type=module", "-e", code];
+  return spawnSync(
+    "/bin/sh",
+    ["-c", limitThenRun, "sh", process.execPath, ...nodeArgs],
+    { encoding: "utf8" },
+  );
 }
 
 // Writes `text` as `tcDirectory`'s configuration file.
@@ -175,6 +191,29 @@ test("R-MFILE-7: a manifest cut short is an error naming it", (t) => {
     () => readManifest(directory),
     /manifest\.json" is not a JSON document/,
   );
+});
+
+test("R-TGT-9: a manifest its drive has no room for is an error, never one cut short in silence", (t) => {
+  if (process.platform === "win32") {
+    t.skip("only Linux and macOS limit how large a file a process writes");
+    return;
+  }
+  const directory = temporaryDirectory(t);
+  const [entry] = ValidManifest.files;
+  const files = Array.from({ length: 50 }, (_, index) => ({
+    ...entry,
+    file: `${index}.txt`,
+  }));
+  const moduleUrl = new URL("../meta-files.ts", import.meta.url).href;
+  const manifest = JSON.stringify({ ...ValidManifest, files });
+
+  const result = runWhereFilesEndEarly(
+    `import { writeManifest } from ${JSON.stringify(moduleUrl)};
+    writeManifest(${JSON.stringify(directory)}, ${manifest});`,
+  );
+
+  assert.match(result.stderr, /EFBIG/);
+  assert.equal(result.status, 1);
 });
 
 test("R-MFILE-7: a manifest entry that lacks a checksum is an error", (t) => {

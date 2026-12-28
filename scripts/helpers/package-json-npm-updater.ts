@@ -4,8 +4,9 @@
 import { exec, execSync } from "node:child_process";
 import console from "node:console";
 import { readFileSync } from "node:fs";
+import path from "node:path";
 import process from "node:process";
-import { fileURLToPath, URL } from "node:url";
+import { fileURLToPath, pathToFileURL, URL } from "node:url";
 import { parseArgs, promisify } from "node:util";
 
 import { nodeFloorChange } from "./engines-node-floor.ts";
@@ -41,16 +42,16 @@ import { TcError } from "./tc-error.ts";
 // settings that fix it, and packages whose ranges share a form install
 // together. See getSaveSettings.
 
-// This script lives in scripts/helpers/. package.json and package-lock.json
-// live one level up in scripts/, which is also where npm must run so it edits
-// those two files. npm-version-exceptions.json sits next to
-// this script.
-const packageJsonDir = new URL("../", import.meta.url);
+// Updates whichever package it is run in: package.json and package-lock.json
+// are in its working directory, which `npm run` sets to a package's own, and
+// npm runs there too. Another Node project can so run this from its own
+// package.json. npm-version-exceptions.json is in that package's helpers/.
+const packageJsonDir = pathToFileURL(path.join(process.cwd(), "/"));
 const packageJsonUrl = new URL("package.json", packageJsonDir);
 const packageLockUrl = new URL("package-lock.json", packageJsonDir);
 const npmVersionExceptionsUrl = new URL(
-  "npm-version-exceptions.json",
-  import.meta.url,
+  "helpers/npm-version-exceptions.json",
+  packageJsonDir,
 );
 const npmCwd: string = fileURLToPath(packageJsonDir);
 
@@ -72,6 +73,7 @@ type Version = DistinctStringType<"Version">;
 
 type PackageJsonType = {
   engines?: { node?: string };
+  scripts?: { check?: string };
   dependencies?: Record<PackageName, VersionRange>;
   devDependencies?: Record<PackageName, VersionRange>;
 };
@@ -477,7 +479,8 @@ const UsageMessage = `Usage:
   node helpers/package-json-npm-updater.ts [options] [<package>...]
 
 Update each <package>, or every dependency where none is named, to its newest
-allowed release, rewriting package.json and package-lock.json. Each run first
+allowed release, rewriting package.json and package-lock.json in this command's
+working directory, which npm run update sets to a package's own. Each run first
 raises package.json's Node floor, engines.node, to whichever Node runs it,
 within that floor's major. A package in helpers/npm-version-exceptions.json
 stays within its recorded range. @types/node always has an entry there, which
@@ -607,7 +610,9 @@ async function updatePackageJson(
   }
   execNpm("ci");
   console.log();
-  console.log("Next: run `npm run check`");
+  const nextScript =
+    packageJsonObj.scripts?.check === undefined ? "lint" : "check";
+  console.log(`Next: run \`npm run ${nextScript}\``);
 }
 
 async function main(): Promise<void> {

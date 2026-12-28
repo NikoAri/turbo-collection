@@ -1,13 +1,5 @@
 import { createHash } from "node:crypto";
-import {
-  closeSync,
-  fsyncSync,
-  lstatSync,
-  mkdirSync,
-  openSync,
-  readFileSync,
-  writeSync,
-} from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { TcError } from "./helpers/tc-error.ts";
@@ -52,15 +44,11 @@ function jsonTextOf(value: unknown): string {
 // Writes `text` to `file`, opened with `flag`, and has it put on its drive
 // before returning, so that what is written after it is written
 // after a file that is complete (turbo-collection-spec.md R-TGT-13,
-// verify-spec.md R-REC-5).
+// verify-spec.md R-REC-5). `writeSync` can write a part of `text` and throw
+// nothing, as on a drive that is almost full; `writeFileSync` writes it all or
+// throws.
 function writeFileToDrive(file: string, text: string, flag: string): void {
-  const descriptor = openSync(file, flag);
-  try {
-    writeSync(descriptor, text);
-    fsyncSync(descriptor);
-  } finally {
-    closeSync(descriptor);
-  }
+  writeFileSync(file, text, { flag, flush: true });
 }
 
 const isString = (value: unknown): value is string => typeof value === "string";
@@ -247,7 +235,7 @@ export function readManifest(directory: string): Manifest | undefined {
 // Writes `manifest` as `directory`'s manifest, its entries in R-MFILE-12's
 // order, making a directory for its meta files where needed.
 export function writeManifest(directory: string, manifest: Manifest): void {
-  const files = [...manifest.files].sort((a, b) =>
+  const files = manifest.files.toSorted((a, b) =>
     compareManifestNames(a.file, b.file),
   );
   mkdirSync(metaDirectoryOf(directory), { recursive: true });
@@ -284,7 +272,7 @@ function compareByCodePoint(a: string, b: string): number {
 // A content digest over files whose checksums are `checksums` (R-MFILE-15).
 export function contentDigestOf(checksums: readonly string[]): string {
   return createHash("sha256")
-    .update([...checksums].sort().join("\n"))
+    .update(checksums.toSorted().join("\n"))
     .digest("hex");
 }
 

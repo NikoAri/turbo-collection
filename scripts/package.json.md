@@ -114,7 +114,9 @@ range that a raised floor would bring included. `--no-engines-node` leaves out
 the raise, `--no-types-node` the writing of that entry, and `--no-dependencies`
 the update. Wrapping it as a verb is what lets `npm run update` work from
 anywhere, since npm runs a script from this directory and a bare
-`node helpers/...` path resolves only from here.
+`node helpers/...` path resolves only from here. What it updates is the package
+in its working directory, so another Node project's `package.json` can run it
+too, with a `helpers/npm-version-exceptions.json` of its own.
 
 **`tsc` takes no arguments on purpose.** Given no input files it reads
 [`tsconfig.json`](tsconfig.json), which is where `noEmit` and

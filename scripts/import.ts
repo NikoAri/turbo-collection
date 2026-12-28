@@ -519,7 +519,7 @@ function byDirectory(
 ): Map<string, { layout: LayoutStamp; items: Item[] }> {
   const groups = new Map<string, { layout: LayoutStamp; items: Item[] }>();
   const spellings = new Map<string, string>();
-  const sorted = [...placed].sort((a, b) =>
+  const sorted = placed.toSorted((a, b) =>
     compareManifestNames(a.item.suppliedPath, b.item.suppliedPath),
   );
   for (const { item, directory, layout } of sorted) {

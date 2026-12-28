@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import console from "node:console";
 import {
   mkdtempSync,
@@ -10,7 +11,9 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import process from "node:process";
 import { test, type TestContext } from "node:test";
+import { URL } from "node:url";
 
 import { TcError } from "../helpers/tc-error.ts";
 import {
@@ -31,6 +34,19 @@ function temporaryDirectory(t: TestContext): string {
   );
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   return directory;
+}
+
+// Runs `code`, an ES module, in a Node process that can write no more than a
+// file's first kilobyte, as on a drive that is almost full. It records no test
+// coverage, since that limit would cut its coverage file short too.
+function runWhereFilesEndEarly(code: string): SpawnSyncReturns<string> {
+  const limitThenRun = 'unset NODE_V8_COVERAGE && ulimit -f 1 && exec "$@"';
+  const nodeArgs = ["--input-type=module", "-e", code];
+  return spawnSync(
+    "/bin/sh",
+    ["-c", limitThenRun, "sh", process.execPath, ...nodeArgs],
+    { encoding: "utf8" },
+  );
 }
 
 // Entries `logger` is given during test `t`, in order, an error as an `error`
@@ -136,6 +152,24 @@ test("R-LOG-7, R-LOG-8: a log holds one JSON object to a line, each followed by 
     assert.equal(Object.keys(entry)[0], "date");
     assert.match(entry.date, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
   }
+});
+
+test("R-LOG-7: an entry its drive has no room for is an error, never one cut short in silence", (t) => {
+  if (process.platform === "win32") {
+    t.skip("only Linux and macOS limit how large a file a process writes");
+    return;
+  }
+  const file = path.join(temporaryDirectory(t), "tc-test.log.json");
+  const moduleUrl = new URL("../logger.ts", import.meta.url).href;
+
+  const result = runWhereFilesEndEarly(
+    `import { RunLog } from ${JSON.stringify(moduleUrl)};
+    using log = RunLog.create(${JSON.stringify(file)}, false, "20261021T150000Z-0000");
+    log.log("a".repeat(4000));`,
+  );
+
+  assert.match(result.stderr, /EFBIG/);
+  assert.equal(result.status, 1);
 });
 
 test("R-LOG-7: a log is created only where nothing is at its path", (t) => {

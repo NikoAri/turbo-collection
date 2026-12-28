@@ -159,6 +159,14 @@ test("a connection is given once its first message arrives, with that message un
   assert.equal(Buffer.concat(received).toString(), "first");
 });
 
+test("a connection given keeps no time limit of its own, so a caller's is the only one", async (t) => {
+  const port = await listen(t, (socket) => socket.write("first"));
+  const socket = await connectOnce(port);
+  t.after(() => socket.destroy());
+  assert.equal(socket.timeout, 0);
+  assert.equal(socket.listenerCount("timeout"), 0);
+});
+
 test("a connection that closes without a message, and a port where nothing listens, are errors", async (t) => {
   const port = await listen(t, (socket) => socket.end());
   await assert.rejects(connectOnce(port), /closed without a message/);
