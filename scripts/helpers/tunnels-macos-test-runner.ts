@@ -210,12 +210,13 @@ export function startDevtunnel(): {
 }
 
 // Opens a connection to VS Code's control server through `devtunnel`,
-// trying again while it does not answer yet, until
+// at 127.0.0.1:`port`, trying again while it does not answer yet, until
 // ControlPortWaitSeconds pass or `devtunnel` ends. `devtunnelOutput`
 // gives what it wrote so far.
 export async function openControlServer(
   devtunnel: ChildProcess,
   devtunnelOutput: () => string,
+  port = ControlPort,
 ): Promise<Socket> {
   const deadline = Date.now() + ControlPortWaitSeconds * 1000;
   for (;;) {
@@ -225,11 +226,11 @@ export async function openControlServer(
       );
     }
     try {
-      return await connectOnce(ControlPort);
+      return await connectOnce(port);
     } catch (e) {
       if (Date.now() > deadline) {
         throw new TcError(
-          `VS Code's tunnel did not answer at 127.0.0.1:${ControlPort} within ${ControlPortWaitSeconds} seconds. devtunnel connect wrote: ${devtunnelOutput()}`,
+          `VS Code's tunnel did not answer at 127.0.0.1:${port} within ${ControlPortWaitSeconds} seconds. devtunnel connect wrote: ${devtunnelOutput()}`,
           { cause: e },
         );
       }
@@ -471,7 +472,7 @@ async function main(): Promise<void> {
     if (openSocket !== undefined) {
       openSocket.destroy();
       throw new TcError(
-        `127.0.0.1:${ControlPort} reaches the Mac already, through this command in another terminal or a run under way.`,
+        `127.0.0.1:${ControlPort} reaches the Mac already, through this command in another terminal or through another command. Each run of test:tunnels-macos goes through that connection while it is open. To hold one open here, run this again once that one has ended.`,
       );
     }
     await keepConnected();
